@@ -5,7 +5,8 @@ import java.io.File
 
 object BotPaths {
     fun botDir(context: Context): File = File(context.filesDir, "hutao-md")
-    fun tmpDir(context: Context): File = File(context.cacheDir, "hutao-tmp")
+    fun tmpDir(context: Context): File = File(context.filesDir, "tmp")
+    fun downloadDir(context: Context): File = File(context.filesDir, "downloads")
     fun settingsFile(context: Context): File = File(botDir(context), "settings.js")
     fun sessionDir(context: Context): File = File(botDir(context), "session")
     fun nodeModulesDir(context: Context): File = File(botDir(context), "node_modules")

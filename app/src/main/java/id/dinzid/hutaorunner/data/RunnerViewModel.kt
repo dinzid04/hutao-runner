@@ -289,28 +289,30 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 )
             }
-            val scRes = setupManager.installOrUpdateSource { stage, frac ->
-                _uiState.update {
-                    it.copy(
-                        setupProgress = it.setupProgress.copy(
-                            stageText = stage,
-                            fraction = frac * 0.45f
+            if (!BotPaths.isSourceReady(appContext)) {
+                val scRes = setupManager.installOrUpdateSource { stage, frac ->
+                    _uiState.update {
+                        it.copy(
+                            setupProgress = it.setupProgress.copy(
+                                stageText = stage,
+                                fraction = frac * 0.45f
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            if (scRes.isFailure) {
-                _uiState.update {
-                    it.copy(
-                        setupProgress = SetupProgress(
-                            running = false,
-                            stageText = "Gagal mengunduh source code.",
-                            fraction = 0f,
-                            errorText = scRes.exceptionOrNull()?.message ?: "Koneksi terputus saat mengunduh SC."
+                if (scRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            setupProgress = SetupProgress(
+                                running = false,
+                                stageText = "Gagal mengunduh source code.",
+                                fraction = 0f,
+                                errorText = scRes.exceptionOrNull()?.message ?: "Koneksi terputus saat mengunduh SC."
+                            )
                         )
-                    )
+                    }
+                    return@launch
                 }
-                return@launch
             }
 
             val depsRes = setupManager.installDepsBundle { stage, frac ->

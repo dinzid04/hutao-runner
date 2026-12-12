@@ -28,10 +28,13 @@ jobs:
           npm install --no-save --force @napi-rs/canvas @napi-rs/canvas-android-arm64 || true
           npm install --no-save --force sharp @img/sharp-android-arm64 || true
 
-      - name: Prune unneeded docs & pack ARM64 deps bundle
+      - name: Prune x64/dev bloat & pack lean ARM64 deps bundle
         working-directory: hutao-md
         run: |
-          find node_modules -type d \( -name ".git" -o -name "test" -o -name "tests" -o -name "docs" -o -name "examples" \) -prune -exec rm -rf {} + 2>/dev/null || true
+          rm -rf node_modules/@napi-rs/*linux-x64* node_modules/@img/*linux-x64* node_modules/@img/*musl* node_modules/@ffmpeg-installer/*x64* node_modules/@ffmpeg-installer/*ia32* 2>/dev/null || true
+          rm -rf node_modules/typescript/lib/tsserver*.js node_modules/typescript/lib/typingsInstaller.js node_modules/typescript/lib/watchGuard.js node_modules/typescript/lib/cs node_modules/typescript/lib/de node_modules/typescript/lib/es node_modules/typescript/lib/fr node_modules/typescript/lib/it node_modules/typescript/lib/ja node_modules/typescript/lib/ko node_modules/typescript/lib/pl node_modules/typescript/lib/pt-br node_modules/typescript/lib/ru node_modules/typescript/lib/tr node_modules/typescript/lib/zh-cn node_modules/typescript/lib/zh-tw 2>/dev/null || true
+          find node_modules -type d \( -name ".git" -o -name "test" -o -name "tests" -o -name "docs" -o -name "examples" -o -name "__tests__" \) -prune -exec rm -rf {} + 2>/dev/null || true
+          find node_modules -type f \( -name "*.map" -o -name "*.d.ts.map" -o -name "*.tsbuildinfo" -o -name "*.md" -o -name "CHANGELOG*" \) -delete 2>/dev/null || true
           tar -czf ../hutao-deps-android-arm64.tar.gz node_modules
           ls -lh ../hutao-deps-android-arm64.tar.gz
 
