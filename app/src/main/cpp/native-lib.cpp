@@ -54,7 +54,7 @@ Java_id_dinzid_hutaorunner_runtime_NodeBridge_setEnv(
         setenv(k, v, 1);
     }
     if (k) env->ReleaseStringUTFChars(key, k);
-    if (v) env->ReleaseStringUTFChars(v, v);
+    if (v) env->ReleaseStringUTFChars(value, v);
 }
 
 extern "C" JNIEXPORT jint JNICALL
