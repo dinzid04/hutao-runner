@@ -101,14 +101,14 @@ fun SetupScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Runtime Node.js & FFmpeg",
+                            text = "Runtime Node.js 24 & FFmpeg",
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = c.textPrimary
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
-                            text = "Binary lokal ARM64 tertanam di aplikasi",
+                            text = "Binary lokal Node.js 24 LTS ARM64 tertanam di aplikasi",
                             fontSize = 13.sp,
                             color = c.textSecondary
                         )

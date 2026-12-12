@@ -3,10 +3,15 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const dns = require('dns');
 const Module = require('module');
 const nodeCrypto = require('crypto');
 const { PassThrough } = require('stream');
 const { Blob } = require('buffer');
+
+try {
+  dns.setServers(['1.1.1.1', '8.8.8.8', '1.0.0.1', '8.8.4.4']);
+} catch (_) {}
 
 if (typeof globalThis.crypto === 'undefined' && nodeCrypto.webcrypto) {
   globalThis.crypto = nodeCrypto.webcrypto;

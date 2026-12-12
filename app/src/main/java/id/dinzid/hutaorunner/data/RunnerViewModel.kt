@@ -144,10 +144,18 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } else {
-                _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null) }
+                _uiState.update { prev ->
+                    val errFile = java.io.File(appContext.filesDir, "last-runtime-error.txt")
+                    val earlyErr = if (errFile.exists()) errFile.readText().trim() else prev.bootError
+                    prev.copy(running = false, online = false, bootError = earlyErr, rssMb = null)
+                }
             }
         } catch (_: Exception) {
-            _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null) }
+            _uiState.update { prev ->
+                val errFile = java.io.File(appContext.filesDir, "last-runtime-error.txt")
+                val earlyErr = if (errFile.exists()) errFile.readText().trim() else prev.bootError
+                prev.copy(running = false, online = false, bootError = earlyErr, rssMb = null)
+            }
         }
     }
 
@@ -159,14 +167,16 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val digits = st.phoneInput.filter { it.isDigit() }
+        val errFile = java.io.File(appContext.filesDir, "last-runtime-error.txt")
+        if (errFile.exists()) errFile.delete()
         lastLogId = 0
         _uiState.update { it.copy(bootError = "", pairingCode = "", logs = emptyList()) }
         BotRuntimeService.start(appContext, if (digits.length >= 9) digits else "")
         showBanner(
             if (digits.length >= 9) {
-                "Menjalankan bot dan menyiapkan pairing untuk +$digits..."
+                "Menjalankan bot Node.js 24 dan menyiapkan pairing untuk +$digits..."
             } else {
-                "Menjalankan runtime Node.js ARM64..."
+                "Menjalankan runtime Node.js 24 LTS ARM64..."
             }
         )
     }

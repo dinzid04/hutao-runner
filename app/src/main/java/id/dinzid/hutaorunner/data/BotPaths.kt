@@ -25,7 +25,7 @@ object BotPaths {
 
     fun isNodeReady(context: Context): Boolean {
         val libDir = context.applicationInfo.nativeLibraryDir
-        return File(libDir, "libnode.so").exists()
+        return File(libDir, "libnode_bin.so").exists()
     }
 
     fun isCanvasOrSharpReady(context: Context): Boolean {

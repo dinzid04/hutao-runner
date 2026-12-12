@@ -7,24 +7,16 @@ plugins {
 android {
     namespace = "id.dinzid.hutaorunner"
     compileSdk = 35
-    ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "id.dinzid.hutaorunner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 4
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
-        }
-
-        externalNativeBuild {
-            cmake {
-                cppFlags += "-std=c++17"
-                arguments += listOf("-DANDROID_STL=c++_shared")
-            }
         }
     }
 
@@ -55,13 +47,6 @@ android {
         }
         debug {
             isMinifyEnabled = false
-        }
-    }
-
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
         }
     }
 

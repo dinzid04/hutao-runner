@@ -1,4 +1,4 @@
-name: Build HuTao Runner APK & ARM64 Deps
+name: Build HuTao Runner APK (Node 24 LTS) & ARM64 Deps
 
 on:
   push:
@@ -12,10 +12,10 @@ jobs:
   build-deps-bundle:
     runs-on: ubuntu-latest
     steps:
-      - name: Setup Node.js 18
+      - name: Setup Node.js 24 LTS
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '24'
 
       - name: Clone HuTao-MD
         run: |
@@ -28,40 +28,10 @@ jobs:
           npm install --no-save --force @napi-rs/canvas @napi-rs/canvas-android-arm64 || true
           npm install --no-save --force sharp @img/sharp-android-arm64 || true
 
-      - name: Patch Node 18 CJS compat & run Node 18 smoke test
+      - name: Run Node.js 24 LTS smoke test
         working-directory: hutao-md
         run: |
           node -e '
-            const fs = require("fs");
-            const path = require("path");
-            const waProto = path.join("node_modules", "@whiskeysockets", "baileys", "WAProto", "index.js");
-            if (fs.existsSync(waProto)) {
-              const src = fs.readFileSync(waProto, "utf8");
-              const patched = src
-                .replace(/import\s+\$protobuf\s+from\s+["\x27]protobufjs\/minimal(?:\.js)?["\x27];?/g, "const $protobuf = require(\"protobufjs/minimal\");")
-                .replace(/export\s+const\s+proto\s*=/g, "const proto =")
-                .replace(/export\s*\{\s*\$root\s+as\s+default\s*\};?/g, "module.exports = $root;\nmodule.exports.proto = proto;\nmodule.exports.default = $root;");
-              if (patched !== src) {
-                fs.writeFileSync(waProto, patched, "utf8");
-                console.log("Patched WAProto/index.js for Node 18 CommonJS");
-              }
-            }
-          '
-          node -e '
-            const nodeCrypto = require("crypto");
-            const { Blob } = require("buffer");
-            if (typeof globalThis.crypto === "undefined" && nodeCrypto.webcrypto) {
-              globalThis.crypto = nodeCrypto.webcrypto;
-            }
-            if (typeof globalThis.File === "undefined" && typeof Blob === "function") {
-              globalThis.File = class File extends Blob {
-                constructor(parts, name, opts = {}) {
-                  super(parts, opts);
-                  this.name = String(name || "");
-                  this.lastModified = Number(opts.lastModified || Date.now());
-                }
-              };
-            }
             const mods = [
               "@whiskeysockets/baileys",
               "axios",
@@ -91,7 +61,7 @@ jobs:
             if (!b.proto || !b.default || !b.useMultiFileAuthState) {
               throw new Error("Baileys exports incomplete");
             }
-            console.log("ALL NODE 18 SMOKE TESTS PASSED:", process.version);
+            console.log("ALL NODE 24 SMOKE TESTS PASSED:", process.version);
             process.exit(0);
           '
 
@@ -117,55 +87,41 @@ jobs:
       - name: Checkout HuTao Runner
         uses: actions/checkout@v4
 
+      - name: Install patchelf & binutils
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq patchelf binutils dpkg
+
       - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK & NDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: >
             platforms;android-35
             build-tools;35.0.0
-            ndk;26.3.11579264
-            cmake;3.22.1
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Fetch nodejs-mobile v18.20.4 Android ARM64
+      - name: Fetch & patch Node.js 24 LTS Android ARM64 runtime
         run: |
-          mkdir -p /tmp/nodejs-mobile app/src/main/jniLibs/arm64-v8a app/src/main/cpp/libnode
-          curl -fsSL -o /tmp/nodejs-mobile.zip \
-            https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip
-          unzip -q /tmp/nodejs-mobile.zip -d /tmp/nodejs-mobile
-          find /tmp/nodejs-mobile -maxdepth 4
-          LIBNODE=$(find /tmp/nodejs-mobile -path "*arm64-v8a*libnode.so" | head -n 1)
-          if [ -z "$LIBNODE" ]; then
-            echo "ERROR: libnode.so for arm64-v8a not found"
-            exit 1
-          fi
-          cp "$LIBNODE" app/src/main/jniLibs/arm64-v8a/libnode.so
-          INC_DIR=$(find /tmp/nodejs-mobile -type d -name "include" | head -n 1)
-          if [ -z "$INC_DIR" ]; then
-            echo "ERROR: nodejs-mobile include dir not found"
-            exit 1
-          fi
-          cp -r "$INC_DIR" app/src/main/cpp/libnode/
-          ls -lh app/src/main/jniLibs/arm64-v8a/libnode.so
-          ls -la app/src/main/cpp/libnode/include/node/node.h
+          python3 scripts/fetch-node24-arm64.py .
 
       - name: Fetch FFmpeg static ARM64 binary
         run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
           curl -fsSL -o /tmp/ffmpeg-arm64.gz \
             https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-arm64.gz
           gunzip -c /tmp/ffmpeg-arm64.gz > app/src/main/jniLibs/arm64-v8a/libffmpeg.so
           chmod +x app/src/main/jniLibs/arm64-v8a/libffmpeg.so
-          ls -lh app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+          ls -lh app/src/main/jniLibs/arm64-v8a/
 
       - name: Generate release keystore & build APK
         env:
@@ -216,6 +172,6 @@ jobs:
           else
             gh release create "$TAG" HuTao-Runner.apk hutao-deps-android-arm64.tar.gz \
               --repo "$REPO" \
-              --title "HuTao Runner v1.0.0" \
-              --notes "APK Android lokal ARM64 untuk menjalankan HuTao-MD tanpa Termux dan tanpa panel, lengkap dengan arsip dependensi pre-built."
+              --title "HuTao Runner v1.1.0 (Node.js 24 LTS)" \
+              --notes "APK Android lokal ARM64 dengan runtime Node.js 24 LTS & FFmpeg tertanam untuk menjalankan HuTao-MD tanpa Termux dan tanpa panel."
           fi

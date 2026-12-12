@@ -221,7 +221,7 @@ fun BotScreen(
             IosRowDivider()
             KeyValueRow(
                 label = "Runtime",
-                value = if (state.ffmpegReady) "Node.js & FFmpeg" else "Node.js ARM64",
+                value = if (state.ffmpegReady) "Node.js 24 & FFmpeg" else "Node.js 24 ARM64",
                 mono = false
             )
             IosRowDivider()

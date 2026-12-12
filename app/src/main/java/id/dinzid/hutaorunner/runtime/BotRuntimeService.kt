@@ -11,13 +11,16 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.Process
+import android.os.Process as AndroidProcess
 import androidx.core.app.NotificationCompat
 import id.dinzid.hutaorunner.MainActivity
 import id.dinzid.hutaorunner.data.BotPaths
+import java.io.BufferedReader
 import java.io.File
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
 import kotlin.concurrent.thread
 
 class BotRuntimeService : Service() {
@@ -55,7 +58,11 @@ class BotRuntimeService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaBridge: MediaBridgeServer? = null
     @Volatile
+    private var nodeProcess: java.lang.Process? = null
+    @Volatile
     private var nodeStarted = false
+    @Volatile
+    private var stoppingRequested = false
 
     override fun onCreate() {
         super.onCreate()
@@ -68,7 +75,7 @@ class BotRuntimeService : Service() {
             return START_NOT_STICKY
         }
 
-        val notif = buildNotification("Runtime Node.js ARM64 berjalan di latar belakang")
+        val notif = buildNotification("Runtime Node.js 24 LTS ARM64 berjalan di latar belakang")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -79,6 +86,7 @@ class BotRuntimeService : Service() {
 
         if (!nodeStarted) {
             nodeStarted = true
+            stoppingRequested = false
             mediaBridge = MediaBridgeServer(47292).also { it.start() }
             val pairingNumber = intent?.getStringExtra(EXTRA_PAIRING_NUMBER).orEmpty()
             launchNodeRuntime(pairingNumber)
@@ -87,47 +95,122 @@ class BotRuntimeService : Service() {
         return START_STICKY
     }
 
+    private fun copyAssetToFile(assetName: String, dest: File) {
+        dest.parentFile?.mkdirs()
+        assets.open(assetName).use { input ->
+            dest.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        }
+    }
+
     private fun launchNodeRuntime(pairingNumber: String) {
         val botDir = BotPaths.botDir(this).apply { mkdirs() }
         val tmpDir = BotPaths.tmpDir(this).apply { mkdirs() }
         val nativeDir = applicationInfo.nativeLibraryDir
         val bootstrapFile = File(filesDir, "runner-bootstrap.js")
+        val cacertFile = File(filesDir, "cacert.pem")
+        val errLogFile = File(filesDir, "last-runtime-error.txt")
+        if (errLogFile.exists()) errLogFile.delete()
 
-        assets.open("runner-bootstrap.js").use { input ->
-            bootstrapFile.outputStream().use { output ->
-                input.copyTo(output)
-            }
+        copyAssetToFile("runner-bootstrap.js", bootstrapFile)
+        try {
+            copyAssetToFile("cacert.pem", cacertFile)
+        } catch (_: Exception) {
         }
 
-        thread(name = "HuTaoNodeMain", isDaemon = false) {
+        val nodeBin = File(nativeDir, "libnode_bin.so")
+        if (!nodeBin.exists()) {
+            errLogFile.writeText("Binary Node.js 24 tidak ditemukan di $nativeDir")
+            releaseWakeLock()
+            stopSelf()
+            return
+        }
+
+        thread(name = "HuTaoNode24Main", isDaemon = false) {
+            val stderrTail = Collections.synchronizedList(mutableListOf<String>())
             try {
-                NodeBridge.setEnv("HOME", filesDir.absolutePath)
-                NodeBridge.setEnv("TMPDIR", tmpDir.absolutePath)
-                NodeBridge.setEnv("NODE_ENV", "production")
-                NodeBridge.setEnv("HUTAO_BOT_DIR", botDir.absolutePath)
-                NodeBridge.setEnv("HUTAO_NATIVE_LIB_DIR", nativeDir)
-                NodeBridge.setEnv("HUTAO_CONTROL_PORT", CONTROL_PORT.toString())
-                NodeBridge.setEnv("HUTAO_BRIDGE_URL", "http://127.0.0.1:47292")
-                NodeBridge.setEnv("FFMPEG_PATH", "$nativeDir/libffmpeg.so")
+                val pb = ProcessBuilder(
+                    nodeBin.absolutePath,
+                    "--no-warnings",
+                    bootstrapFile.absolutePath,
+                    "--pairing-code"
+                )
+                pb.directory(botDir)
+                val env = pb.environment()
+                env["HOME"] = filesDir.absolutePath
+                env["TMPDIR"] = tmpDir.absolutePath
+                env["NODE_ENV"] = "production"
+                env["LD_LIBRARY_PATH"] = nativeDir
+                env["HUTAO_BOT_DIR"] = botDir.absolutePath
+                env["HUTAO_NATIVE_LIB_DIR"] = nativeDir
+                env["HUTAO_CONTROL_PORT"] = CONTROL_PORT.toString()
+                env["HUTAO_BRIDGE_URL"] = "http://127.0.0.1:47292"
+                env["FFMPEG_PATH"] = "$nativeDir/libffmpeg.so"
+                env["OPENSSL_CONF"] = "/dev/null"
+                if (cacertFile.exists()) {
+                    env["SSL_CERT_FILE"] = cacertFile.absolutePath
+                    env["NODE_EXTRA_CA_CERTS"] = cacertFile.absolutePath
+                }
                 if (pairingNumber.isNotBlank()) {
-                    NodeBridge.setEnv("PAIRING_NUMBER", pairingNumber)
+                    env["PAIRING_NUMBER"] = pairingNumber
                 }
                 val existingPath = System.getenv("PATH") ?: "/system/bin"
-                NodeBridge.setEnv("PATH", "$nativeDir:$existingPath")
+                env["PATH"] = "$nativeDir:$existingPath"
 
-                NodeBridge.startNodeWithArguments(
-                    arrayOf("node", bootstrapFile.absolutePath, "--pairing-code")
-                )
-            } catch (_: Throwable) {
+                val proc = pb.start()
+                nodeProcess = proc
+
+                thread(name = "HuTaoNodeOut", isDaemon = true) {
+                    try {
+                        BufferedReader(InputStreamReader(proc.inputStream)).use { reader ->
+                            while (reader.readLine() != null) {
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                thread(name = "HuTaoNodeErr", isDaemon = true) {
+                    try {
+                        BufferedReader(InputStreamReader(proc.errorStream)).use { reader ->
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                synchronized(stderrTail) {
+                                    stderrTail.add(line)
+                                    if (stderrTail.size > 30) stderrTail.removeAt(0)
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+
+                val exitCode = proc.waitFor()
+                if (!stoppingRequested && exitCode != 0) {
+                    val summary = synchronized(stderrTail) { stderrTail.joinToString("\n") }.trim()
+                    errLogFile.writeText(
+                        if (summary.isNotBlank()) summary else "Proses Node.js 24 berhenti (exit code $exitCode)"
+                    )
+                }
+            } catch (err: Throwable) {
+                if (!stoppingRequested) {
+                    errLogFile.writeText(err.message ?: err.toString())
+                }
             } finally {
+                nodeProcess = null
+                nodeStarted = false
+                mediaBridge?.stop()
                 releaseWakeLock()
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
-                Process.killProcess(Process.myPid())
+                AndroidProcess.killProcess(AndroidProcess.myPid())
             }
         }
     }
 
     private fun shutdownAndKill() {
+        stoppingRequested = true
         thread(isDaemon = true) {
             try {
                 val conn = URL("http://127.0.0.1:$CONTROL_PORT/shutdown").openConnection() as HttpURLConnection
@@ -138,12 +221,21 @@ class BotRuntimeService : Service() {
                 conn.disconnect()
             } catch (_: Exception) {
             }
+            try {
+                Thread.sleep(250)
+                nodeProcess?.destroy()
+                Thread.sleep(250)
+                if (nodeProcess?.isAlive == true) {
+                    nodeProcess?.destroyForcibly()
+                }
+            } catch (_: Exception) {
+            }
             mediaBridge?.stop()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             Thread.sleep(150)
-            Process.killProcess(Process.myPid())
+            AndroidProcess.killProcess(AndroidProcess.myPid())
         }
     }
 
@@ -203,6 +295,11 @@ class BotRuntimeService : Service() {
     }
 
     override fun onDestroy() {
+        stoppingRequested = true
+        try {
+            nodeProcess?.destroyForcibly()
+        } catch (_: Exception) {
+        }
         mediaBridge?.stop()
         releaseWakeLock()
         super.onDestroy()
