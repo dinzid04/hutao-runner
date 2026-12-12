@@ -1,0 +1,10 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.keystore
+app/src/main/jniLibs/
+app/src/main/cpp/libnode/
+HuTao-Runner.apk
+hutao-deps-android-arm64.tar.gz
