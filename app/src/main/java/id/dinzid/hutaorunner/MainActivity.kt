@@ -156,7 +156,8 @@ private fun HuTaoRunnerApp(
                     onRequestPairing = { vm.requestPairingCode() },
                     onCopyPairing = { vm.copyPairingCode() },
                     onUpdateSc = { vm.updateSourceOnly() },
-                    onOpenSetup = { showSetup = true }
+                    onOpenSetup = { showSetup = true },
+                    onOpenLogs = { activeTab = RunnerTab.LOG }
                 )
                 RunnerTab.LOG -> LogScreen(
                     state = state,

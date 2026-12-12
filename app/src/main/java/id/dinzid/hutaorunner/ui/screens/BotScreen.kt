@@ -55,7 +55,8 @@ fun BotScreen(
     onRequestPairing: () -> Unit,
     onCopyPairing: () -> Unit,
     onUpdateSc: () -> Unit,
-    onOpenSetup: () -> Unit
+    onOpenSetup: () -> Unit,
+    onOpenLogs: () -> Unit
 ) {
     val c = LocalIosColors.current
     val readyToRun = state.scReady && state.depsReady
@@ -80,9 +81,19 @@ fun BotScreen(
                 color = c.textPrimary
             )
 
-            val pillBg = if (state.running) c.statusGreenBg else c.segmentTrack
-            val pillFg = if (state.running) c.statusGreen else c.textSecondary
+            val hasBootErr = state.bootError.isNotBlank()
+            val pillBg = when {
+                hasBootErr -> c.errorBg
+                state.running -> c.statusGreenBg
+                else -> c.segmentTrack
+            }
+            val pillFg = when {
+                hasBootErr -> c.accent
+                state.running -> c.statusGreen
+                else -> c.textSecondary
+            }
             val pillLabel = when {
+                hasBootErr -> "Error"
                 state.online -> "Online"
                 state.running -> "Aktif"
                 else -> "Berhenti"
@@ -111,6 +122,41 @@ fun BotScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        if (state.bootError.isNotBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenLogs() },
+                shape = RoundedCornerShape(16.dp),
+                color = c.errorBg,
+                border = BorderStroke(0.8.dp, c.errorBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Bot gagal dimuat",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = c.accent
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = state.bootError.take(160),
+                            fontSize = 13.sp,
+                            color = c.textPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IosChevron()
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
 
         if (!readyToRun) {
             Surface(
@@ -326,7 +372,7 @@ fun BotScreen(
         }
 
         Text(
-            text = "Masukkan nomor WhatsApp lalu ketuk Minta saat bot aktif untuk memperoleh kode tautan 8 digit tanpa Termux.",
+            text = "Isi nomor WhatsApp lalu ketuk Mulai Bot atau Minta untuk menerima kode tautan 8 digit secara otomatis.",
             fontSize = 13.sp,
             color = c.textSecondary,
             lineHeight = 18.sp,

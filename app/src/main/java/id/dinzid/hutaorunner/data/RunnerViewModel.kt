@@ -38,6 +38,7 @@ enum class LogFilter(val label: String) {
 data class RunnerUiState(
     val running: Boolean = false,
     val online: Boolean = false,
+    val bootError: String = "",
     val version: String = "v2.0.2",
     val botNumber: String = "",
     val rssMb: Int? = null,
@@ -133,6 +134,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     prev.copy(
                         running = obj.optBoolean("running", true),
                         online = obj.optBoolean("online", false),
+                        bootError = obj.optString("bootError", ""),
                         version = obj.optString("version", prev.version).ifBlank { prev.version },
                         botNumber = obj.optString("botNumber", prev.botNumber),
                         rssMb = obj.optInt("rssMb", -1).takeIf { it >= 0 },
@@ -142,10 +144,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } else {
-                _uiState.update { it.copy(running = false, online = false, rssMb = null) }
+                _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null) }
             }
         } catch (_: Exception) {
-            _uiState.update { it.copy(running = false, online = false, rssMb = null) }
+            _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null) }
         }
     }
 
@@ -156,14 +158,22 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             showBanner("Lengkapi Persiapan runtime dan source code terlebih dahulu.")
             return
         }
+        val digits = st.phoneInput.filter { it.isDigit() }
         lastLogId = 0
-        BotRuntimeService.start(appContext)
-        showBanner("Menjalankan runtime Node.js ARM64...")
+        _uiState.update { it.copy(bootError = "", pairingCode = "", logs = emptyList()) }
+        BotRuntimeService.start(appContext, if (digits.length >= 9) digits else "")
+        showBanner(
+            if (digits.length >= 9) {
+                "Menjalankan bot dan menyiapkan pairing untuk +$digits..."
+            } else {
+                "Menjalankan runtime Node.js ARM64..."
+            }
+        )
     }
 
     fun stopBot() {
         BotRuntimeService.stop(appContext)
-        _uiState.update { it.copy(running = false, online = false, rssMb = null) }
+        _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null) }
         showBanner("Menghentikan bot lokal...")
     }
 
@@ -188,7 +198,11 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         if (!_uiState.value.running) {
-            showBanner("Jalankan bot terlebih dahulu sebelum meminta kode pairing.")
+            startBot()
+            return
+        }
+        if (_uiState.value.bootError.isNotBlank()) {
+            restartBot()
             return
         }
         sendCommand(digits, "Nomor dikirim ke proses pairing. Tunggu kode 8 digit muncul.")

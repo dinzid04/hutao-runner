@@ -25,13 +25,17 @@ class BotRuntimeService : Service() {
     companion object {
         const val ACTION_START = "id.dinzid.hutaorunner.ACTION_START"
         const val ACTION_STOP = "id.dinzid.hutaorunner.ACTION_STOP"
+        const val EXTRA_PAIRING_NUMBER = "pairing_number"
         const val CONTROL_PORT = 47291
         const val CHANNEL_ID = "hutao_runner_service"
         const val NOTIFICATION_ID = 1042
 
-        fun start(context: Context) {
+        fun start(context: Context, pairingNumber: String = "") {
             val intent = Intent(context, BotRuntimeService::class.java).apply {
                 action = ACTION_START
+                if (pairingNumber.isNotBlank()) {
+                    putExtra(EXTRA_PAIRING_NUMBER, pairingNumber)
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -76,13 +80,14 @@ class BotRuntimeService : Service() {
         if (!nodeStarted) {
             nodeStarted = true
             mediaBridge = MediaBridgeServer(47292).also { it.start() }
-            launchNodeRuntime()
+            val pairingNumber = intent?.getStringExtra(EXTRA_PAIRING_NUMBER).orEmpty()
+            launchNodeRuntime(pairingNumber)
         }
 
         return START_STICKY
     }
 
-    private fun launchNodeRuntime() {
+    private fun launchNodeRuntime(pairingNumber: String) {
         val botDir = BotPaths.botDir(this).apply { mkdirs() }
         val tmpDir = BotPaths.tmpDir(this).apply { mkdirs() }
         val nativeDir = applicationInfo.nativeLibraryDir
@@ -104,6 +109,9 @@ class BotRuntimeService : Service() {
                 NodeBridge.setEnv("HUTAO_CONTROL_PORT", CONTROL_PORT.toString())
                 NodeBridge.setEnv("HUTAO_BRIDGE_URL", "http://127.0.0.1:47292")
                 NodeBridge.setEnv("FFMPEG_PATH", "$nativeDir/libffmpeg.so")
+                if (pairingNumber.isNotBlank()) {
+                    NodeBridge.setEnv("PAIRING_NUMBER", pairingNumber)
+                }
                 val existingPath = System.getenv("PATH") ?: "/system/bin"
                 NodeBridge.setEnv("PATH", "$nativeDir:$existingPath")
 

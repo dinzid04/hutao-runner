@@ -28,6 +28,73 @@ jobs:
           npm install --no-save --force @napi-rs/canvas @napi-rs/canvas-android-arm64 || true
           npm install --no-save --force sharp @img/sharp-android-arm64 || true
 
+      - name: Patch Node 18 CJS compat & run Node 18 smoke test
+        working-directory: hutao-md
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const waProto = path.join("node_modules", "@whiskeysockets", "baileys", "WAProto", "index.js");
+            if (fs.existsSync(waProto)) {
+              const src = fs.readFileSync(waProto, "utf8");
+              const patched = src
+                .replace(/import\s+\$protobuf\s+from\s+["\x27]protobufjs\/minimal(?:\.js)?["\x27];?/g, "const $protobuf = require(\"protobufjs/minimal\");")
+                .replace(/export\s+const\s+proto\s*=/g, "const proto =")
+                .replace(/export\s*\{\s*\$root\s+as\s+default\s*\};?/g, "module.exports = $root;\nmodule.exports.proto = proto;\nmodule.exports.default = $root;");
+              if (patched !== src) {
+                fs.writeFileSync(waProto, patched, "utf8");
+                console.log("Patched WAProto/index.js for Node 18 CommonJS");
+              }
+            }
+          '
+          node -e '
+            const nodeCrypto = require("crypto");
+            const { Blob } = require("buffer");
+            if (typeof globalThis.crypto === "undefined" && nodeCrypto.webcrypto) {
+              globalThis.crypto = nodeCrypto.webcrypto;
+            }
+            if (typeof globalThis.File === "undefined" && typeof Blob === "function") {
+              globalThis.File = class File extends Blob {
+                constructor(parts, name, opts = {}) {
+                  super(parts, opts);
+                  this.name = String(name || "");
+                  this.lastModified = Number(opts.lastModified || Date.now());
+                }
+              };
+            }
+            const mods = [
+              "@whiskeysockets/baileys",
+              "axios",
+              "cheerio",
+              "chalk",
+              "pino",
+              "file-type",
+              "figlet",
+              "awesome-phonenumber",
+              "node-webpmux",
+              "yt-search",
+              "js-confuser",
+              "mongodb",
+              "fluent-ffmpeg",
+              "./settings",
+              "./src/core/database",
+              "./src/core/message",
+              "./src/core/plugins",
+              "./src/core/bot"
+            ];
+            for (const m of mods) {
+              const loaded = require(m);
+              if (!loaded) throw new Error("Empty module: " + m);
+              console.log("OK:", m);
+            }
+            const b = require("@whiskeysockets/baileys");
+            if (!b.proto || !b.default || !b.useMultiFileAuthState) {
+              throw new Error("Baileys exports incomplete");
+            }
+            console.log("ALL NODE 18 SMOKE TESTS PASSED:", process.version);
+            process.exit(0);
+          '
+
       - name: Prune x64/dev bloat & pack lean ARM64 deps bundle
         working-directory: hutao-md
         run: |

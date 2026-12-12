@@ -4,7 +4,23 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const Module = require('module');
+const nodeCrypto = require('crypto');
 const { PassThrough } = require('stream');
+const { Blob } = require('buffer');
+
+if (typeof globalThis.crypto === 'undefined' && nodeCrypto.webcrypto) {
+  globalThis.crypto = nodeCrypto.webcrypto;
+}
+
+if (typeof globalThis.File === 'undefined' && typeof Blob === 'function') {
+  globalThis.File = class File extends Blob {
+    constructor(parts, name, options = {}) {
+      super(parts, options);
+      this.name = String(name || '');
+      this.lastModified = Number(options.lastModified || Date.now());
+    }
+  };
+}
 
 const BOT_DIR = process.env.HUTAO_BOT_DIR || process.cwd();
 const NATIVE_LIB_DIR = process.env.HUTAO_NATIVE_LIB_DIR || '';
@@ -29,6 +45,9 @@ let onlineState = false;
 let botNumber = '';
 let botVersion = '';
 let pairingCode = '';
+let bootError = '';
+let awaitingMethodPrompt = false;
+let awaitingPhonePrompt = false;
 
 function stripAnsi(input) {
   return String(input || '').replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
@@ -40,9 +59,15 @@ function nowHHMM() {
 }
 
 function classifyLog(line, isErr) {
-  if (isErr || /error|gagal|exception|unhandled|fatal|crash/i.test(line)) return 'Error';
+  if (isErr || /error|gagal|exception|unhandled|fatal|crash|syntaxerror/i.test(line)) return 'Error';
   if (/OWNER|PRIVATE|GROUP|Pesan|Pairing|ONLINE|CONNECTED|WA/i.test(line)) return 'WA';
   return 'Sistem';
+}
+
+function formatPairingCode(raw) {
+  const clean = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length === 8) return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+  return String(raw || '').trim();
 }
 
 function pushLog(rawText, isErr = false) {
@@ -52,15 +77,33 @@ function pushLog(rawText, isErr = false) {
     const line = rawLine.trim();
     if (!line) continue;
 
-    const codeMatch = line.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
-    if (codeMatch && /pair|kode|code/i.test(cleaned)) {
-      pairingCode = codeMatch[1];
-    } else if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(line)) {
-      pairingCode = line;
+    if (/Metode koneksi|1\.\s*Pairing Code/i.test(line)) {
+      awaitingMethodPrompt = true;
+    }
+    if (/Masukkan Nomor WhatsApp/i.test(line)) {
+      awaitingMethodPrompt = false;
+      awaitingPhonePrompt = true;
+    }
+    if (/Nomor siap digunakan|Headless Pairing/i.test(line)) {
+      awaitingMethodPrompt = false;
+      awaitingPhonePrompt = false;
     }
 
-    if (/ONLINE\s+HuTao|HuTao\s*-\s*MD\s+Ready/i.test(line)) {
+    const explicitMatch = line.match(/PAIRING\s*CODE\s*:\s*([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8})/i);
+    if (explicitMatch) {
+      pairingCode = formatPairingCode(explicitMatch[1]);
+    } else {
+      const codeMatch = line.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
+      if (codeMatch && /pair|kode|code/i.test(cleaned)) {
+        pairingCode = codeMatch[1];
+      } else if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(line)) {
+        pairingCode = line;
+      }
+    }
+
+    if (/ONLINE\s+HuTao|HuTao\s*-\s*MD\s+Ready|Bot berhasil terhubung/i.test(line)) {
       onlineState = true;
+      bootError = '';
     }
     const numMatch = line.match(/Nomor\s*:\s*(\+?\d{8,16})/i);
     if (numMatch) {
@@ -125,6 +168,27 @@ Module._load = function (request, parent, isMain) {
   return origLoad.call(this, request, parent, isMain);
 };
 
+function patchNode18Compat() {
+  try {
+    const waProtoPath = path.join(BOT_DIR, 'node_modules', '@whiskeysockets', 'baileys', 'WAProto', 'index.js');
+    if (fs.existsSync(waProtoPath)) {
+      const src = fs.readFileSync(waProtoPath, 'utf8');
+      if (src.includes('import $protobuf from') || src.includes('export const proto') || src.includes('export { $root as default }')) {
+        const patched = src
+          .replace(/import\s+\$protobuf\s+from\s+["']protobufjs\/minimal(?:\.js)?["'];?/g, 'const $protobuf = require("protobufjs/minimal");')
+          .replace(/export\s+const\s+proto\s*=/g, 'const proto =')
+          .replace(/export\s*\{\s*\$root\s+as\s+default\s*\};?/g, 'module.exports = $root;\nmodule.exports.proto = proto;\nmodule.exports.default = $root;');
+        if (patched !== src) {
+          fs.writeFileSync(waProtoPath, patched, 'utf8');
+          pushLog('Patch kompatibilitas Node 18 untuk WAProto berhasil diterapkan.', false);
+        }
+      }
+    }
+  } catch (err) {
+    pushLog(`Gagal menerapkan patch WAProto: ${err && err.message ? err.message : String(err)}`, true);
+  }
+}
+
 try {
   const pkgPath = path.join(BOT_DIR, 'package.json');
   if (fs.existsSync(pkgPath)) {
@@ -161,6 +225,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         running: true,
         online: onlineState,
+        bootError,
         botNumber,
         version: botVersion || 'v2.0.2',
         rssMb: Math.round(mem.rss / (1024 * 1024)),
@@ -188,7 +253,16 @@ const server = http.createServer(async (req, res) => {
       } catch (_) {}
       if (!cmd) return sendJson(res, 400, { ok: false, error: 'Perintah kosong' });
       pushLog(`> ${cmd}`, false);
-      virtualStdin.write(`${cmd}\n`);
+      const isPhoneDigits = /^\+?\d{8,16}$/.test(cmd.replace(/[\s-]/g, ''));
+      if (awaitingMethodPrompt && isPhoneDigits) {
+        awaitingMethodPrompt = false;
+        virtualStdin.write('1\n');
+        setTimeout(() => {
+          virtualStdin.write(`${cmd.replace(/[^0-9]/g, '')}\n`);
+        }, 280);
+      } else {
+        virtualStdin.write(`${cmd}\n`);
+      }
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'POST' && urlObj.pathname === '/shutdown') {
@@ -211,20 +285,26 @@ server.listen(CONTROL_PORT, '127.0.0.1', () => {
     process.chdir(BOT_DIR);
     const entry = path.join(BOT_DIR, 'index.js');
     if (!fs.existsSync(entry)) {
+      bootError = 'File index.js belum ditemukan.';
       pushLog('File index.js belum ditemukan. Jalankan Persiapan untuk mengunduh SC.', true);
       return;
     }
+    patchNode18Compat();
     if (!process.argv.includes('--pairing-code')) {
       process.argv.push('--pairing-code');
     }
     pushLog('Memuat HuTao-MD dari penyimpanan lokal...', false);
     require(entry);
   } catch (err) {
+    bootError = err && err.message ? err.message : String(err);
     pushLog(`Gagal memuat bot: ${err && err.stack ? err.stack : String(err)}`, true);
   }
 });
 
 process.on('uncaughtException', (err) => {
+  if (!onlineState && !bootError) {
+    bootError = err && err.message ? err.message : String(err);
+  }
   pushLog(`UncaughtException: ${err && err.message ? err.message : String(err)}`, true);
 });
 
