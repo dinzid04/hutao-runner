@@ -121,7 +121,23 @@ jobs:
             https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-arm64.gz
           gunzip -c /tmp/ffmpeg-arm64.gz > app/src/main/jniLibs/arm64-v8a/libffmpeg.so
           chmod +x app/src/main/jniLibs/arm64-v8a/libffmpeg.so
-          ls -lh app/src/main/jniLibs/arm64-v8a/
+
+      - name: Setup Go 1.25 for MeowCaller ARM64
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Cross-compile MeowCaller Bridge ARM64 static binary
+        run: |
+          git clone --depth 1 https://github.com/dinzid04/HuTao-MD.git /tmp/hutao-caller-src
+          if [ -d /tmp/hutao-caller-src/call-engine ]; then
+            cd /tmp/hutao-caller-src/call-engine
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go get go.mau.fi/whatsmeow@latest github.com/purpshell/meowcaller@latest
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go mod tidy
+            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so" .
+            chmod +x "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so"
+          fi
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
 
       - name: Generate release keystore & build APK
         env:

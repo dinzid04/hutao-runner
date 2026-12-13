@@ -35,10 +35,14 @@ const BOT_DIR = process.env.HUTAO_BOT_DIR || process.cwd();
 const NATIVE_LIB_DIR = process.env.HUTAO_NATIVE_LIB_DIR || '';
 const CONTROL_PORT = Number(process.env.HUTAO_CONTROL_PORT || 47291);
 const FFMPEG_BIN = NATIVE_LIB_DIR ? path.join(NATIVE_LIB_DIR, 'libffmpeg.so') : 'ffmpeg';
+const MEOWCALLER_BIN = NATIVE_LIB_DIR ? path.join(NATIVE_LIB_DIR, 'libmeowcaller.so') : '';
 
 if (fs.existsSync(FFMPEG_BIN)) {
   process.env.FFMPEG_PATH = FFMPEG_BIN;
   process.env.FFMPEG_BIN = FFMPEG_BIN;
+}
+if (MEOWCALLER_BIN && fs.existsSync(MEOWCALLER_BIN)) {
+  process.env.MEOWCALLER_BIN = MEOWCALLER_BIN;
 }
 
 const startedAtMs = Date.now();
@@ -217,14 +221,23 @@ Module._load = function (request, parent, isMain) {
   return origLoad.call(this, request, parent, isMain);
 };
 
-function patchMenuRendererFix() {
+function patchRuntimeFixes() {
   try {
     const rendererPath = path.join(BOT_DIR, 'src', 'services', 'menu-renderer.js');
-    if (!fs.existsSync(rendererPath)) return;
-    let src = fs.readFileSync(rendererPath, 'utf8');
-    let changed = false;
+    if (fs.existsSync(rendererPath)) {
+      let src = fs.readFileSync(rendererPath, 'utf8');
+      let changed = false;
 
-    const oldInteractiveBlock = `    const isGroupChat = String(m?.chat || '').endsWith('@g.us');
+      if (src.includes("AI: !isGroupChat")) {
+        src = src.replaceAll("AI: !isGroupChat", "AI: false");
+        changed = true;
+      }
+      if (src.includes("AI: !String(m?.chat || '').endsWith('@g.us')")) {
+        src = src.replaceAll("AI: !String(m?.chat || '').endsWith('@g.us')", "AI: false");
+        changed = true;
+      }
+
+      const oldInteractiveBlock = `    const isGroupChat = String(m?.chat || '').endsWith('@g.us');
     const protoContent = isGroupChat
         ? {
             messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
@@ -238,77 +251,124 @@ function patchMenuRendererFix() {
                 }
             }
         };`;
-    const newInteractiveBlock = `    const isGroupChat = String(m?.chat || '').endsWith('@g.us');
-    const protoContent = {
+      const newInteractiveBlock = `    const protoContent = {
         messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
         interactiveMessage: interactivePayload
     };`;
-    if (src.includes(oldInteractiveBlock)) {
-      src = src.replace(oldInteractiveBlock, newInteractiveBlock);
-      changed = true;
-    }
+      if (src.includes(oldInteractiveBlock)) {
+        src = src.replace(oldInteractiveBlock, newInteractiveBlock);
+        changed = true;
+      }
 
-    if (src.includes("Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: false })")) {
-      src = src.replace(
-        "Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: false })",
-        "Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: !isGroupChat })"
-      );
-      changed = true;
-    }
+      if (!src.includes('let overflowBody =')) {
+        const bodyAnchor = 'body: proto.Message.InteractiveMessage.Body.create({ text }),';
+        if (src.includes(bodyAnchor)) {
+          src = src.replace(
+            bodyAnchor,
+            `body: proto.Message.InteractiveMessage.Body.create({ text: String(text || '').length > 980 ? String(text || '').slice(0, 920).trim() : String(text || '') }),`
+          );
+          const retAnchor = "if (!relayed) throw new Error('relayInteractive returned empty result');\n    return true;";
+          if (src.includes(retAnchor)) {
+            src = src.replace(
+              retAnchor,
+              `if (!relayed) throw new Error('relayInteractive returned empty result');\n    let overflowBody = String(text || '').length > 980 ? String(text || '').slice(920).trim() : '';\n    if (overflowBody) { await new Promise((r) => setTimeout(r, 250)); await safeSendMessage(Dinz, m.chat, { text: overflowBody }, { quoted: m }); }\n    return true;`
+            );
+          }
+          changed = true;
+        }
+      }
 
-    if (src.includes("Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: false })")) {
-      src = src.replace(
-        "Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: false })",
-        "Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: !isGroupChat })"
-      );
-      changed = true;
-    }
-
-    if (src.includes("Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: false })")) {
-      src = src.replace(
-        "Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: false })",
-        "Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: !String(m?.chat || '').endsWith('@g.us') })"
-      );
-      changed = true;
-    }
-
-    const oldNestedWrap = `            const nestedMsg = generateWAMessageFromContent(
+      const oldNestedWrap = `            const nestedMsg = generateWAMessageFromContent(
                 m.chat,
                 {
                     viewOnceMessage: {
                         message: {
                             interactiveMessage: {`;
-    if (src.includes(oldNestedWrap)) {
-      src = src.replace(
-        oldNestedWrap,
-        `            const nestedMsg = generateWAMessageFromContent(
+      if (src.includes(oldNestedWrap)) {
+        src = src.replace(
+          oldNestedWrap,
+          `            const nestedMsg = generateWAMessageFromContent(
                 m.chat,
                 {
                     messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
                     interactiveMessage: {`
-      );
-      src = src.replace(
-        `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
+        );
+        src = src.replace(
+          `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
                             }
                         }
                     }
                 },
                 { quoted: m, userJid: Dinz.user?.id }`,
-        `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
+          `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
                     }
                 },
                 { quoted: m, userJid: Dinz.user?.id }`
-      );
-      changed = true;
-    }
+        );
+        changed = true;
+      }
 
-    if (changed) {
-      fs.writeFileSync(rendererPath, src, 'utf8');
-      pushSystemLog('[Runner] Patch pengiriman tombol .menu (private & grup) diterapkan.', false);
+      if (changed) {
+        fs.writeFileSync(rendererPath, src, 'utf8');
+        pushSystemLog('[Runner] Patch .menu stabil (panjang body & non-viewOnce) diterapkan.', false);
+      }
     }
   } catch (err) {
     pushSystemLog(`[Runner] Skip patch menu-renderer: ${err && err.message ? err.message : String(err)}`, true);
   }
+
+  try {
+    const callEnginePath = path.join(BOT_DIR, 'src', 'services', 'call-engine.js');
+    if (fs.existsSync(callEnginePath) && MEOWCALLER_BIN && fs.existsSync(MEOWCALLER_BIN)) {
+      let src = fs.readFileSync(callEnginePath, 'utf8');
+      let changed = false;
+      const oldBin = "const BIN_PATH = path.join(ROOT_DIR, 'bin', BIN_NAME);";
+      if (src.includes(oldBin)) {
+        src = src.replace(
+          oldBin,
+          "const BIN_PATH = (process.env.MEOWCALLER_BIN && fs.existsSync(process.env.MEOWCALLER_BIN)) ? process.env.MEOWCALLER_BIN : path.join(ROOT_DIR, 'bin', BIN_NAME);"
+        );
+        changed = true;
+      }
+      const oldBuild = "async function buildBridge() {\n    if (buildInProgress) {";
+      if (src.includes(oldBuild)) {
+        src = src.replace(
+          oldBuild,
+          "async function buildBridge() {\n    if (process.env.MEOWCALLER_BIN && fs.existsSync(process.env.MEOWCALLER_BIN)) {\n        const health = await ensureRunning();\n        return { ok: true, prebuilt: true, health };\n    }\n    if (buildInProgress) {"
+        );
+        changed = true;
+      }
+      if (changed) {
+        fs.writeFileSync(callEnginePath, src, 'utf8');
+        pushSystemLog('[Runner] Binary MeowCaller Bridge ARM64 pre-built aktif.', false);
+      }
+    }
+  } catch (err) {
+    pushSystemLog(`[Runner] Skip patch call-engine: ${err && err.message ? err.message : String(err)}`, true);
+  }
+
+  try {
+    const botJsPath = path.join(BOT_DIR, 'src', 'core', 'bot.js');
+    if (fs.existsSync(botJsPath)) {
+      let src = fs.readFileSync(botJsPath, 'utf8');
+      const oldHeal = `                        if (fs.existsSync(sessFile)) {
+                            fs.unlinkSync(sessFile);
+                            console.log(chalk.cyan(\`[Auto-Heal] Sesi Signal korup (\${sessId}) direset otomatis agar pesan langsung terbaca!\`));
+                        }`;
+      if (src.includes(oldHeal)) {
+        src = src.replace(
+          oldHeal,
+          `                        if (fs.existsSync(sessFile)) { fs.unlinkSync(sessFile); }
+                        if (global.socket?.authState?.keys && typeof global.socket.authState.keys.set === 'function') {
+                            Promise.resolve(global.socket.authState.keys.set({ session: { [sessId]: null } })).catch(() => {});
+                        }
+                        console.log(chalk.cyan(\`[Auto-Heal] Sesi Signal korup (\${sessId}) direset dari RAM & disk!\`));`
+        );
+        fs.writeFileSync(botJsPath, src, 'utf8');
+        pushSystemLog('[Runner] Patch Auto-Heal Bad MAC RAM cache aktif.', false);
+      }
+    }
+  } catch (_) {}
 }
 
 function getPluginCount() {
@@ -473,7 +533,7 @@ server.listen(CONTROL_PORT, '127.0.0.1', () => {
       pushSystemLog('File index.js belum ditemukan. Jalankan Persiapan untuk mengunduh SC.', true);
       return;
     }
-    patchMenuRendererFix();
+    patchRuntimeFixes();
     if (!process.argv.includes('--pairing-code')) {
       process.argv.push('--pairing-code');
     }

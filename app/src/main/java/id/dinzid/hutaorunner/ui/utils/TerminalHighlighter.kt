@@ -12,30 +12,37 @@ import androidx.compose.ui.text.input.VisualTransformation
 
 object TerminalHighlighter {
 
-    val DefaultTermFg = Color(0xFFF1F5F9)
-    val DefaultTermBg = Color(0xFF0E1117)
+    val DefaultTermFg = Color(0xFFE6EDF3)
+    val DefaultTermBg = Color(0xFF0D1117)
     val TermBarBg = Color(0xFF161B22)
-    val TermBorder = Color(0xFF252B36)
-    val TermMuted = Color(0xFF94A3B8)
+    val TermBorder = Color(0xFF262C36)
+    val TermMuted = Color(0xFF8B949E)
+
+    private val CommentColor = Color(0xFF7D8590)
+    private val KeywordColor = Color(0xFFFF7B72)
+    private val StringColor = Color(0xFFA5D6FF)
+    private val NumberColor = Color(0xFF79C0FF)
+    private val FunctionColor = Color(0xFFD2A8FF)
+    private val JsonKeyColor = Color(0xFF7EE787)
 
     private val AnsiRegex = Regex("""\u001B\[([0-9;]*)m""")
 
     private val StandardColors = mapOf(
-        30 to Color(0xFF64748B),
-        31 to Color(0xFFFB7185),
-        32 to Color(0xFF4ADE80),
-        33 to Color(0xFFFBBF24),
-        34 to Color(0xFF60A5FA),
-        35 to Color(0xFFC084FC),
-        36 to Color(0xFF38BDF8),
-        37 to Color(0xFFF1F5F9),
-        90 to Color(0xFF94A3B8),
-        91 to Color(0xFFF43F5E),
-        92 to Color(0xFF34D399),
-        93 to Color(0xFFFDE047),
-        94 to Color(0xFF93C5FD),
-        95 to Color(0xFFD8B4FE),
-        96 to Color(0xFF67E8F9),
+        30 to Color(0xFF6E7681),
+        31 to Color(0xFFFF7B72),
+        32 to Color(0xFF56D364),
+        33 to Color(0xFFE3B341),
+        34 to Color(0xFF58A6FF),
+        35 to Color(0xFFD2A8FF),
+        36 to Color(0xFF39C5CF),
+        37 to Color(0xFFE6EDF3),
+        90 to Color(0xFF8B949E),
+        91 to Color(0xFFFFA198),
+        92 to Color(0xFF7EE787),
+        93 to Color(0xFFF2CC60),
+        94 to Color(0xFF79C0FF),
+        95 to Color(0xFFE2C5FF),
+        96 to Color(0xFF56D4DD),
         97 to Color(0xFFFFFFFF)
     )
 
@@ -156,8 +163,12 @@ object TerminalHighlighter {
         }
     }
 
-    private val JsTokenRegex = Regex(
-        """(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|(\b(?:const|let|var|function|async|await|return|if|else|for|while|switch|case|break|continue|try|catch|finally|throw|new|class|extends|import|export|default|from|interface|type|typeof|instanceof|true|false|null|undefined|module|exports|require|global|process)\b)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())"""
+    private val CodeTokenRegex = Regex(
+        """(/\*[\s\S]*?\*/|//[^\n]*)|(`(?:\\.|[^`\\])*`|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|(\b(?:const|let|var|function|async|await|return|if|else|for|while|switch|case|break|continue|try|catch|finally|throw|new|class|extends|import|export|default|from|interface|type|typeof|instanceof|true|false|null|undefined|module|exports|require|global|process|package|func|struct|defer|go)\b)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\())"""
+    )
+
+    private val ShellTokenRegex = Regex(
+        """(#[^\n]*)|('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")|(\b(?:if|then|else|fi|for|do|done|case|esac|export|local|return|echo|exit|set|cd|mkdir|rm|cp|mv|curl|tar|node|npm|go)\b)|(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)"""
     )
 
     private val JsonTokenRegex = Regex(
@@ -172,30 +183,49 @@ object TerminalHighlighter {
         return buildAnnotatedString {
             append(source)
             addStyle(SpanStyle(color = DefaultTermFg), 0, source.length)
-            if (ext == "JSON") {
-                for (m in JsonTokenRegex.findAll(source)) {
-                    val strGrp = m.groups[1]
-                    val colonGrp = m.groups[2]
-                    val boolGrp = m.groups[3]
-                    val numGrp = m.groups[4]
-                    when {
-                        strGrp != null && colonGrp != null -> addStyle(SpanStyle(color = Color(0xFF38BDF8)), strGrp.range.first, strGrp.range.last + 1)
-                        strGrp != null -> addStyle(SpanStyle(color = Color(0xFF4ADE80)), strGrp.range.first, strGrp.range.last + 1)
-                        boolGrp != null -> addStyle(SpanStyle(color = Color(0xFFC084FC), fontWeight = FontWeight.SemiBold), boolGrp.range.first, boolGrp.range.last + 1)
-                        numGrp != null -> addStyle(SpanStyle(color = Color(0xFFFBBF24)), numGrp.range.first, numGrp.range.last + 1)
+            when (ext) {
+                "JSON" -> {
+                    for (m in JsonTokenRegex.findAll(source)) {
+                        val strGrp = m.groups[1]
+                        val colonGrp = m.groups[2]
+                        val boolGrp = m.groups[3]
+                        val numGrp = m.groups[4]
+                        when {
+                            strGrp != null && colonGrp != null -> addStyle(SpanStyle(color = JsonKeyColor), strGrp.range.first, strGrp.range.last + 1)
+                            strGrp != null -> addStyle(SpanStyle(color = StringColor), strGrp.range.first, strGrp.range.last + 1)
+                            boolGrp != null -> addStyle(SpanStyle(color = KeywordColor, fontWeight = FontWeight.SemiBold), boolGrp.range.first, boolGrp.range.last + 1)
+                            numGrp != null -> addStyle(SpanStyle(color = NumberColor), numGrp.range.first, numGrp.range.last + 1)
+                        }
                     }
                 }
-            } else {
-                for (m in JsTokenRegex.findAll(source)) {
-                    val strGrp = m.groups[1]
-                    val kwGrp = m.groups[2]
-                    val numGrp = m.groups[3]
-                    val fnGrp = m.groups[4]
-                    when {
-                        strGrp != null -> addStyle(SpanStyle(color = Color(0xFF4ADE80)), strGrp.range.first, strGrp.range.last + 1)
-                        kwGrp != null -> addStyle(SpanStyle(color = Color(0xFFC084FC), fontWeight = FontWeight.SemiBold), kwGrp.range.first, kwGrp.range.last + 1)
-                        numGrp != null -> addStyle(SpanStyle(color = Color(0xFFFBBF24)), numGrp.range.first, numGrp.range.last + 1)
-                        fnGrp != null -> addStyle(SpanStyle(color = Color(0xFF38BDF8)), fnGrp.range.first, fnGrp.range.last + 1)
+                "SH", "BASH", "YML", "YAML", "ENV", "PY" -> {
+                    for (m in ShellTokenRegex.findAll(source)) {
+                        val cmtGrp = m.groups[1]
+                        val strGrp = m.groups[2]
+                        val kwGrp = m.groups[3]
+                        val varGrp = m.groups[4]
+                        when {
+                            cmtGrp != null -> addStyle(SpanStyle(color = CommentColor, fontStyle = FontStyle.Italic), cmtGrp.range.first, cmtGrp.range.last + 1)
+                            strGrp != null -> addStyle(SpanStyle(color = StringColor), strGrp.range.first, strGrp.range.last + 1)
+                            kwGrp != null -> addStyle(SpanStyle(color = KeywordColor, fontWeight = FontWeight.SemiBold), kwGrp.range.first, kwGrp.range.last + 1)
+                            varGrp != null -> addStyle(SpanStyle(color = NumberColor), varGrp.range.first, varGrp.range.last + 1)
+                        }
+                    }
+                }
+                else -> {
+                    for (m in CodeTokenRegex.findAll(source)) {
+                        val cmtGrp = m.groups[1]
+                        val strGrp = m.groups[2]
+                        val kwGrp = m.groups[3]
+                        val numGrp = m.groups[4]
+                        val fnGrp = m.groups[5]
+                        when {
+                            cmtGrp != null -> addStyle(SpanStyle(color = CommentColor, fontStyle = FontStyle.Italic), cmtGrp.range.first, cmtGrp.range.last + 1)
+                            strGrp != null -> addStyle(SpanStyle(color = StringColor), strGrp.range.first, strGrp.range.last + 1)
+                            kwGrp != null -> addStyle(SpanStyle(color = KeywordColor, fontWeight = FontWeight.SemiBold), kwGrp.range.first, kwGrp.range.last + 1)
+                            numGrp != null -> addStyle(SpanStyle(color = NumberColor), numGrp.range.first, numGrp.range.last + 1)
+                            fnGrp != null -> addStyle(SpanStyle(color = FunctionColor), fnGrp.range.first, fnGrp.range.last + 1)
+                        }
                     }
                 }
             }

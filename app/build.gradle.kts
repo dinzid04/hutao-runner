@@ -12,8 +12,8 @@ android {
         applicationId = "id.dinzid.hutaorunner"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "2.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -87,4 +87,5 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.apache.commons:commons-compress:1.27.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

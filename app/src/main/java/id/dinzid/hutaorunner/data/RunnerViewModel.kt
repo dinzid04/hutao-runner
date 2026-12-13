@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import id.dinzid.hutaorunner.runtime.BotRuntimeService
@@ -23,6 +24,9 @@ import java.io.File
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class LogEntry(
     val id: Int,
@@ -46,10 +50,16 @@ data class CodeEditorState(
     val extension: String = "JS",
     val content: String = "",
     val dirty: Boolean = false,
-    val saving: Boolean = false
+    val saving: Boolean = false,
+    val markdownPreview: Boolean = false
 )
 
 data class RunnerUiState(
+    val panelConfig: PanelConfig = PanelConfig(),
+    val panelConnected: Boolean = false,
+    val panelServerName: String = "",
+    val panelCpuPercent: Double = 0.0,
+    val panelConnecting: Boolean = false,
     val running: Boolean = false,
     val online: Boolean = false,
     val bootError: String = "",
@@ -81,32 +91,49 @@ data class RunnerUiState(
     val editor: CodeEditorState = CodeEditorState(),
     val setupProgress: SetupProgress = SetupProgress(),
     val bannerMessage: String? = null
-)
+) {
+    val isPanelMode: Boolean
+        get() = panelConfig.mode == RuntimeMode.PANEL && panelConfig.isConfigured
+}
 
 class RunnerViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val settingsRepo = SettingsRepository(appContext)
     private val setupManager = BotSetupManager(appContext)
     private val fileRepo = FileManagerRepository(appContext)
+    private val pteroClient = PterodactylClient()
 
     private val _uiState = MutableStateFlow(RunnerUiState())
     val uiState: StateFlow<RunnerUiState> = _uiState.asStateFlow()
 
     private var lastLogId = 0
+    private var panelLogSeq = 1
+    private val ansiStripRegex = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]""")
 
     init {
         refreshLocalReadiness()
+        val savedPanel = settingsRepo.loadPanelConfig()
         val loadedConfig = settingsRepo.loadBotConfig()
         _uiState.update {
             it.copy(
+                panelConfig = savedPanel,
                 theme = settingsRepo.loadTheme(),
                 botConfig = loadedConfig,
                 mongoConnected = loadedConfig.mongoUri.isNotBlank(),
                 phoneInput = settingsRepo.loadSavedPhone()
             )
         }
-        refreshFileList()
+        if (savedPanel.mode == RuntimeMode.PANEL && savedPanel.isConfigured) {
+            connectPanelRuntime(savedPanel, silent = true)
+        } else {
+            refreshFileList()
+        }
         startPollingLoop()
+    }
+
+    override fun onCleared() {
+        pteroClient.disconnectConsole()
+        super.onCleared()
     }
 
     fun refreshLocalReadiness() {
@@ -124,16 +151,178 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updatePanelConfigFields(transform: (PanelConfig) -> PanelConfig) {
+        _uiState.update { it.copy(panelConfig = transform(it.panelConfig)) }
+    }
+
+    fun switchToLocalMode() {
+        pteroClient.disconnectConsole()
+        val next = _uiState.value.panelConfig.copy(mode = RuntimeMode.LOCAL)
+        settingsRepo.savePanelConfig(next)
+        val localCfg = settingsRepo.loadBotConfig()
+        _uiState.update {
+            it.copy(
+                panelConfig = next,
+                panelConnected = false,
+                panelServerName = "",
+                running = false,
+                online = false,
+                rssMb = null,
+                uptimeSec = 0,
+                logs = emptyList(),
+                currentFilePath = "",
+                botConfig = localCfg,
+                mongoConnected = localCfg.mongoUri.isNotBlank()
+            )
+        }
+        lastLogId = 0
+        refreshLocalReadiness()
+        refreshFileList("")
+        showBanner("Beralih ke Mode Lokal (Node.js 24 ARM64 di HP).")
+    }
+
+    fun connectAndActivatePanel() {
+        val cfg = _uiState.value.panelConfig.copy(mode = RuntimeMode.PANEL)
+        if (!cfg.isConfigured) {
+            showBanner("Isi Domain Panel (https://...), Client API Key (ptlc_), dan Server ID.")
+            return
+        }
+        connectPanelRuntime(cfg, silent = false)
+    }
+
+    private fun connectPanelRuntime(cfg: PanelConfig, silent: Boolean) {
+        _uiState.update { it.copy(panelConnecting = true, bootError = "") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val testRes = pteroClient.testConnection(cfg)
+            if (testRes.isFailure) {
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(panelConnecting = false, panelConnected = false) }
+                    if (!silent) {
+                        showBanner("Gagal terhubung ke panel: ${testRes.exceptionOrNull()?.message}")
+                    }
+                }
+                return@launch
+            }
+            val srvName = testRes.getOrDefault(cfg.serverId)
+            settingsRepo.savePanelConfig(cfg)
+            BotRuntimeService.stop(appContext)
+
+            val settingsSrc = pteroClient.readFile(cfg, "settings.js").getOrNull()
+            val parsedCfg = if (!settingsSrc.isNullOrBlank()) {
+                settingsRepo.parseBotConfigFromSource(settingsSrc)
+            } else {
+                _uiState.value.botConfig
+            }
+
+            withContext(Dispatchers.Main) {
+                _uiState.update {
+                    it.copy(
+                        panelConfig = cfg,
+                        panelConnected = true,
+                        panelConnecting = false,
+                        panelServerName = srvName,
+                        botConfig = parsedCfg,
+                        mongoConnected = parsedCfg.mongoUri.isNotBlank(),
+                        logs = emptyList(),
+                        currentFilePath = "",
+                        bootError = ""
+                    )
+                }
+                if (!silent) {
+                    showBanner("Terhubung ke Panel: $srvName (hemat baterai, tanpa background lokal).")
+                }
+            }
+            refreshFileList("")
+            pteroClient.connectConsole(
+                cfg = cfg,
+                onLine = { rawLine -> ingestPanelLine(rawLine) },
+                onStatus = { st ->
+                    _uiState.update {
+                        it.copy(
+                            running = st == "running" || st == "starting",
+                            online = st == "running"
+                        )
+                    }
+                },
+                onError = { msg ->
+                    ingestPanelLine("\u001B[38;2;255;123;114m[Panel WS] $msg\u001B[0m")
+                }
+            )
+        }
+    }
+
+    private fun ingestPanelLine(rawChunk: String) {
+        val now = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        val lines = rawChunk.replace("\r", "").split("\n")
+        val batch = mutableListOf<LogEntry>()
+        var detectedCode: String? = null
+        var detectedNum: String? = null
+
+        for (line in lines) {
+            val plain = ansiStripRegex.replace(line, "")
+            val trimmed = plain.trim()
+            if (trimmed.isEmpty()) continue
+            val pairMatch = Regex("""PAIRING\s*CODE\s*:\s*([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8})""", RegexOption.IGNORE_CASE).find(trimmed)
+            if (pairMatch != null) {
+                val rawC = pairMatch.groupValues[1].uppercase().replace("-", "")
+                detectedCode = if (rawC.length == 8) "${rawC.substring(0, 4)}-${rawC.substring(4)}" else pairMatch.groupValues[1]
+            }
+            val numMatch = Regex("""Nomor\s*:\s*(\+?\d{8,16})""", RegexOption.IGNORE_CASE).find(trimmed)
+            if (numMatch != null) detectedNum = numMatch.groupValues[1]
+
+            val tag = when {
+                Regex("""error|gagal|exception|fatal|crash|bad mac""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) -> "Error"
+                Regex("""OWNER|PRIVATE|GROUP|Pesan|Pairing|ONLINE|Kontak|Lokasi|JID""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) -> "WA"
+                else -> "Sistem"
+            }
+            batch.add(LogEntry(id = panelLogSeq++, time = now, tag = tag, text = plain.take(600), raw = line.take(1400)))
+        }
+        if (batch.isEmpty()) return
+        _uiState.update { prev ->
+            prev.copy(
+                pairingCode = detectedCode ?: prev.pairingCode,
+                botNumber = detectedNum ?: prev.botNumber,
+                logs = (prev.logs + batch).takeLast(450)
+            )
+        }
+    }
+
     private fun startPollingLoop() {
         viewModelScope.launch {
             while (isActive) {
-                pollRuntime()
-                delay(1600)
+                if (_uiState.value.isPanelMode) {
+                    pollPanelRuntime()
+                    delay(3200)
+                } else {
+                    pollLocalRuntime()
+                    delay(1600)
+                }
             }
         }
     }
 
-    private suspend fun pollRuntime() = withContext(Dispatchers.IO) {
+    private suspend fun pollPanelRuntime() = withContext(Dispatchers.IO) {
+        val cfg = _uiState.value.panelConfig
+        if (!cfg.isConfigured) return@withContext
+        val res = pteroClient.fetchResources(cfg)
+        res.onSuccess { r ->
+            _uiState.update { prev ->
+                prev.copy(
+                    panelConnected = true,
+                    running = r.state == "running" || r.state == "starting",
+                    online = r.state == "running",
+                    rssMb = r.memoryMb,
+                    panelCpuPercent = r.cpuPercent,
+                    uptimeSec = r.uptimeSec,
+                    bootError = ""
+                )
+            }
+        }.onFailure {
+            _uiState.update { prev -> prev.copy(panelConnected = false) }
+        }
+    }
+
+    private suspend fun pollLocalRuntime() = withContext(Dispatchers.IO) {
         try {
             val statusJson = httpGet("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/status")
             if (statusJson != null) {
@@ -195,6 +384,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startBot() {
+        if (_uiState.value.isPanelMode) {
+            sendPanelPower("start", "Mengirim sinyal Start ke server Panel...")
+            return
+        }
         refreshLocalReadiness()
         val st = _uiState.value
         if (!st.scReady || !st.depsReady) {
@@ -217,16 +410,35 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun stopBot() {
+        if (_uiState.value.isPanelMode) {
+            sendPanelPower("stop", "Mengirim sinyal Stop ke server Panel...")
+            return
+        }
         BotRuntimeService.stop(appContext)
         _uiState.update { it.copy(running = false, online = false, bootError = "", rssMb = null, uptimeSec = 0) }
         showBanner("Menghentikan bot lokal...")
     }
 
     fun restartBot() {
+        if (_uiState.value.isPanelMode) {
+            sendPanelPower("restart", "Memulai ulang server Panel...")
+            return
+        }
         viewModelScope.launch {
             stopBot()
             delay(900)
             startBot()
+        }
+    }
+
+    private fun sendPanelPower(signal: String, msg: String) {
+        val cfg = _uiState.value.panelConfig
+        showBanner(msg)
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = pteroClient.sendPower(cfg, signal)
+            withContext(Dispatchers.Main) {
+                res.onFailure { err -> showBanner(err.message ?: "Perintah panel gagal.") }
+            }
         }
     }
 
@@ -246,7 +458,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             startBot()
             return
         }
-        if (_uiState.value.bootError.isNotBlank()) {
+        if (!_uiState.value.isPanelMode && _uiState.value.bootError.isNotBlank()) {
             restartBot()
             return
         }
@@ -280,7 +492,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleAudioMenuQuick(enabled: Boolean) {
         updateBotConfig { it.copy(audioMenu = enabled) }
         saveBotConfig(silent = true)
-        if (_uiState.value.running) {
+        if (!_uiState.value.isPanelMode && _uiState.value.running) {
             viewModelScope.launch(Dispatchers.IO) {
                 val body = JSONObject().put("audioMenu", enabled).toString()
                 httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/quick-setting", body)
@@ -297,6 +509,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setMenuStyleQuick(styleId: Int) {
         _uiState.update { it.copy(menuStyle = styleId) }
+        if (_uiState.value.isPanelMode) {
+            sendCommand(".setmenu $styleId", "Perintah .setmenu $styleId dikirim ke Panel.")
+            return
+        }
         if (_uiState.value.running) {
             viewModelScope.launch(Dispatchers.IO) {
                 val body = JSONObject().put("menuStyle", styleId).toString()
@@ -323,8 +539,13 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun sendCommand(text: String, feedback: String?) {
         viewModelScope.launch(Dispatchers.IO) {
-            val payload = JSONObject().put("text", text).toString()
-            val ok = httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/command", payload)
+            val ok = if (_uiState.value.isPanelMode) {
+                ingestPanelLine("\u001B[38;2;255;123;114m>\u001B[0m $text")
+                pteroClient.sendCommand(_uiState.value.panelConfig, text).isSuccess
+            } else {
+                val payload = JSONObject().put("text", text).toString()
+                httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/command", payload)
+            }
             withContext(Dispatchers.Main) {
                 if (ok) {
                     if (feedback != null) showBanner(feedback)
@@ -341,14 +562,20 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearLogs() {
         _uiState.update { it.copy(logs = emptyList()) }
-        viewModelScope.launch(Dispatchers.IO) {
-            httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/clear-logs", "{}")
+        if (!_uiState.value.isPanelMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/clear-logs", "{}")
+            }
         }
     }
 
     fun refreshFileList(path: String = _uiState.value.currentFilePath, query: String = _uiState.value.fileSearch) {
         viewModelScope.launch(Dispatchers.IO) {
-            val list = runCatching { fileRepo.listDirectory(path, query) }.getOrDefault(emptyList())
+            val list = if (_uiState.value.isPanelMode) {
+                pteroClient.listFiles(_uiState.value.panelConfig, path, query).getOrDefault(emptyList())
+            } else {
+                runCatching { fileRepo.listDirectory(path, query) }.getOrDefault(emptyList())
+            }
             withContext(Dispatchers.Main) {
                 _uiState.update {
                     it.copy(
@@ -378,12 +605,21 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openFileInEditor(relativePath: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.readFileText(relativePath)
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.readFile(_uiState.value.panelConfig, relativePath)
+            } else {
+                fileRepo.readFileText(relativePath)
+            }
             withContext(Dispatchers.Main) {
                 res.onSuccess { text ->
                     val fname = relativePath.substringAfterLast('/')
-                    val ext = fname.substringAfterLast('.', "TXT").uppercase()
-                    val abs = File(BotPaths.botDir(appContext), relativePath).absolutePath
+                    val ext = fname.substringAfterLast('.', "TXT").uppercase(Locale.ROOT)
+                    val isMd = ext == "MD" || ext == "MARKDOWN"
+                    val abs = if (_uiState.value.isPanelMode) {
+                        "/${relativePath.trim('/')}"
+                    } else {
+                        File(BotPaths.botDir(appContext), relativePath).absolutePath
+                    }
                     _uiState.update {
                         it.copy(
                             editor = CodeEditorState(
@@ -394,7 +630,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                                 extension = ext,
                                 content = text,
                                 dirty = false,
-                                saving = false
+                                saving = false,
+                                markdownPreview = isMd
                             )
                         )
                     }
@@ -405,6 +642,12 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleMarkdownPreview() {
+        _uiState.update {
+            it.copy(editor = it.editor.copy(markdownPreview = !it.editor.markdownPreview))
+        }
+    }
+
     fun updateEditorContent(newText: String) {
         _uiState.update { it.copy(editor = it.editor.copy(content = newText, dirty = true)) }
     }
@@ -412,7 +655,9 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     fun closeEditor() {
         _uiState.update { it.copy(editor = CodeEditorState()) }
         refreshFileList()
-        _uiState.update { it.copy(botConfig = settingsRepo.loadBotConfig()) }
+        if (!_uiState.value.isPanelMode) {
+            _uiState.update { it.copy(botConfig = settingsRepo.loadBotConfig()) }
+        }
     }
 
     fun saveEditorFile(reloadPlugins: Boolean = false) {
@@ -420,15 +665,28 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
         if (!ed.isOpen) return
         _uiState.update { it.copy(editor = it.editor.copy(saving = true)) }
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.writeFileText(ed.relativePath, ed.content)
+            val isPanel = _uiState.value.isPanelMode
+            val res = if (isPanel) {
+                pteroClient.writeFile(_uiState.value.panelConfig, ed.relativePath, ed.content)
+            } else {
+                fileRepo.writeFileText(ed.relativePath, ed.content).map { Unit }
+            }
             var reloaded = false
             if (res.isSuccess && reloadPlugins && _uiState.value.running) {
-                val payload = JSONObject().put("filePath", ed.absolutePath).toString()
-                reloaded = httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/reload-plugins", payload)
+                if (isPanel) {
+                    reloaded = pteroClient.sendPower(_uiState.value.panelConfig, "restart").isSuccess
+                } else {
+                    val payload = JSONObject().put("filePath", ed.absolutePath).toString()
+                    reloaded = httpPost("http://127.0.0.1:${BotRuntimeService.CONTROL_PORT}/reload-plugins", payload)
+                }
             }
             withContext(Dispatchers.Main) {
                 res.onSuccess {
-                    val refreshedCfg = if (ed.relativePath == "settings.js") settingsRepo.loadBotConfig() else _uiState.value.botConfig
+                    val refreshedCfg = if (ed.relativePath.trim('/') == "settings.js") {
+                        settingsRepo.parseBotConfigFromSource(ed.content)
+                    } else {
+                        _uiState.value.botConfig
+                    }
                     _uiState.update {
                         it.copy(
                             botConfig = refreshedCfg,
@@ -438,8 +696,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     refreshFileList()
                     showBanner(
                         when {
+                            reloadPlugins && isPanel && reloaded -> "${ed.fileName} disimpan ke Panel & server direstart."
                             reloadPlugins && reloaded -> "${ed.fileName} disimpan & plugin dimuat ulang."
-                            reloadPlugins -> "${ed.fileName} disimpan. Jalankan bot untuk memuat plugin."
                             else -> "${ed.fileName} berhasil disimpan."
                         }
                     )
@@ -454,33 +712,70 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     fun createPluginFromTemplate(name: String, category: String, template: PluginTemplate) {
         val curPath = _uiState.value.currentFilePath
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.createPluginFromTemplate(curPath, name, category, template)
-            withContext(Dispatchers.Main) {
-                res.onSuccess { created ->
-                    val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
-                    val parentRel = rel.substringBeforeLast('/', "")
-                    refreshFileList(parentRel, "")
-                    openFileInEditor(rel)
-                    showBanner("Plugin ${created.name} dibuat.")
-                }.onFailure { err ->
-                    showBanner(err.message ?: "Gagal membuat plugin.")
+            if (_uiState.value.isPanelMode) {
+                val base = name.trim().lowercase(Locale.ROOT).replace(Regex("""\.(js|mjs|cjs|ts|tsx)$"""), "").replace(Regex("""[^a-z0-9_-]"""), "")
+                val safeCat = category.trim().lowercase(Locale.ROOT).replace(Regex("""[^a-z0-9_-]"""), "").ifBlank { "tools" }
+                val targetDir = if (curPath.isBlank()) "src/plugins/$safeCat" else curPath.trim('/')
+                val rel = "$targetDir/$base.${template.ext}"
+                val content = buildQuickPluginContent(base, safeCat, template)
+                val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, content)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess {
+                        refreshFileList(targetDir, "")
+                        openFileInEditor(rel)
+                        showBanner("Plugin $base.${template.ext} dibuat di Panel.")
+                    }.onFailure { err -> showBanner(err.message ?: "Gagal membuat plugin di Panel.") }
+                }
+            } else {
+                val res = fileRepo.createPluginFromTemplate(curPath, name, category, template)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess { created ->
+                        val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
+                        val parentRel = rel.substringBeforeLast('/', "")
+                        refreshFileList(parentRel, "")
+                        openFileInEditor(rel)
+                        showBanner("Plugin ${created.name} dibuat.")
+                    }.onFailure { err ->
+                        showBanner(err.message ?: "Gagal membuat plugin.")
+                    }
                 }
             }
+        }
+    }
+
+    private fun buildQuickPluginContent(name: String, category: String, template: PluginTemplate): String {
+        return when (template) {
+            PluginTemplate.CJS -> "module.exports = {\n    name: '$name',\n    category: '$category',\n    commands: ['$name'],\n\n    async execute({ Reply, text }) {\n        await Reply(text ? `Halo: \${text}` : 'Fitur $name aktif.');\n    }\n};\n"
+            PluginTemplate.ESM -> "export default {\n    name: '$name',\n    category: '$category',\n    commands: ['$name'],\n\n    async execute({ Reply, text }) {\n        await Reply(text ? `Halo: \${text}` : 'Plugin ESM $name aktif.');\n    }\n};\n"
+            PluginTemplate.TSX -> "export default {\n    name: '$name',\n    category: '$category',\n    commands: ['$name'],\n\n    async execute({ Reply, text }: { Reply: (m: string) => Promise<void>; text: string }) {\n        await Reply(text ? `Output: \${text}` : 'Plugin TS $name aktif.');\n    }\n};\n"
         }
     }
 
     fun createEmptyFile(name: String) {
         val curPath = _uiState.value.currentFilePath
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.createEmptyFile(curPath, name)
-            withContext(Dispatchers.Main) {
-                res.onSuccess { created ->
-                    val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
-                    refreshFileList(curPath, "")
-                    openFileInEditor(rel)
-                    showBanner("File ${created.name} dibuat.")
-                }.onFailure { err ->
-                    showBanner(err.message ?: "Gagal membuat file.")
+            if (_uiState.value.isPanelMode) {
+                val clean = name.trim().replace("/", "")
+                val rel = if (curPath.isBlank()) clean else "${curPath.trim('/')}/$clean"
+                val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, "")
+                withContext(Dispatchers.Main) {
+                    res.onSuccess {
+                        refreshFileList(curPath, "")
+                        openFileInEditor(rel)
+                        showBanner("File $clean dibuat di Panel.")
+                    }.onFailure { err -> showBanner(err.message ?: "Gagal membuat file.") }
+                }
+            } else {
+                val res = fileRepo.createEmptyFile(curPath, name)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess { created ->
+                        val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
+                        refreshFileList(curPath, "")
+                        openFileInEditor(rel)
+                        showBanner("File ${created.name} dibuat.")
+                    }.onFailure { err ->
+                        showBanner(err.message ?: "Gagal membuat file.")
+                    }
                 }
             }
         }
@@ -489,11 +784,15 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     fun createFolder(name: String) {
         val curPath = _uiState.value.currentFilePath
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.createFolder(curPath, name)
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.createFolder(_uiState.value.panelConfig, curPath, name)
+            } else {
+                fileRepo.createFolder(curPath, name).map { Unit }
+            }
             withContext(Dispatchers.Main) {
-                res.onSuccess { created ->
+                res.onSuccess {
                     refreshFileList(curPath, "")
-                    showBanner("Folder ${created.name} dibuat.")
+                    showBanner("Folder $name dibuat.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal membuat folder.")
                 }
@@ -503,7 +802,11 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun renameFileEntry(relativePath: String, newName: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.renameEntry(relativePath, newName)
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.renameFile(_uiState.value.panelConfig, relativePath, newName)
+            } else {
+                fileRepo.renameEntry(relativePath, newName).map { Unit }
+            }
             withContext(Dispatchers.Main) {
                 res.onSuccess {
                     refreshFileList()
@@ -517,11 +820,15 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun duplicateFileEntry(relativePath: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.duplicateEntry(relativePath)
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.duplicateFile(_uiState.value.panelConfig, relativePath)
+            } else {
+                fileRepo.duplicateEntry(relativePath).map { Unit }
+            }
             withContext(Dispatchers.Main) {
-                res.onSuccess { copyFile ->
+                res.onSuccess {
                     refreshFileList()
-                    showBanner("Duplikat dibuat: ${copyFile.name}")
+                    showBanner("File berhasil diduplikasi.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal menduplikasi file.")
                 }
@@ -531,7 +838,11 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteFileEntry(relativePath: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.deleteEntry(relativePath)
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.deleteFile(_uiState.value.panelConfig, relativePath)
+            } else {
+                fileRepo.deleteEntry(relativePath)
+            }
             withContext(Dispatchers.Main) {
                 res.onSuccess {
                     refreshFileList()
@@ -546,13 +857,37 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     fun importFileFromUri(uri: Uri) {
         val curPath = _uiState.value.currentFilePath
         viewModelScope.launch(Dispatchers.IO) {
-            val res = fileRepo.importFromUri(curPath, uri)
-            withContext(Dispatchers.Main) {
-                res.onSuccess { dest ->
-                    refreshFileList(curPath, "")
-                    showBanner("File ${dest.name} berhasil diunggah.")
-                }.onFailure { err ->
-                    showBanner(err.message ?: "Gagal mengunggah file.")
+            if (_uiState.value.isPanelMode) {
+                val fname = runCatching {
+                    appContext.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                    }
+                }.getOrNull() ?: "upload_${System.currentTimeMillis()}.txt"
+                val content = runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                }.getOrNull()
+                if (content == null) {
+                    withContext(Dispatchers.Main) { showBanner("Gagal membaca file yang dipilih.") }
+                    return@launch
+                }
+                val rel = if (curPath.isBlank()) fname else "${curPath.trim('/')}/$fname"
+                val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, content)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess {
+                        refreshFileList(curPath, "")
+                        showBanner("File $fname diunggah ke Panel.")
+                    }.onFailure { err -> showBanner(err.message ?: "Gagal mengunggah ke Panel.") }
+                }
+            } else {
+                val res = fileRepo.importFromUri(curPath, uri)
+                withContext(Dispatchers.Main) {
+                    res.onSuccess { dest ->
+                        refreshFileList(curPath, "")
+                        showBanner("File ${dest.name} berhasil diunggah.")
+                    }.onFailure { err ->
+                        showBanner(err.message ?: "Gagal mengunggah file.")
+                    }
                 }
             }
         }
@@ -574,7 +909,26 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun saveBotConfig(silent: Boolean = false) {
-        val result = settingsRepo.saveBotConfig(_uiState.value.botConfig)
+        val cfg = _uiState.value.botConfig
+        if (_uiState.value.isPanelMode) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val panelCfg = _uiState.value.panelConfig
+                val orig = pteroClient.readFile(panelCfg, "settings.js").getOrElse { err ->
+                    if (!silent) withContext(Dispatchers.Main) { showBanner("Gagal baca settings.js Panel: ${err.message}") }
+                    return@launch
+                }
+                val updated = settingsRepo.applyBotConfigToSource(orig, cfg)
+                val saveRes = pteroClient.writeFile(panelCfg, "settings.js", updated)
+                if (!silent) {
+                    withContext(Dispatchers.Main) {
+                        if (saveRes.isSuccess) showBanner("settings.js langsung tersimpan ke Panel.")
+                        else showBanner("Gagal menyimpan ke Panel: ${saveRes.exceptionOrNull()?.message}")
+                    }
+                }
+            }
+            return
+        }
+        val result = settingsRepo.saveBotConfig(cfg)
         if (!silent) {
             if (result.isSuccess) {
                 showBanner("settings.js tersimpan. Bot auto-reload atau mulai ulang agar aktif penuh.")
@@ -585,6 +939,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun backupSession() {
+        if (_uiState.value.isPanelMode) {
+            showBanner("Di Mode Panel, session WA sudah tersimpan aman di server Pterodactyl.")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val result = settingsRepo.backupSessionZip()
             withContext(Dispatchers.Main) {
@@ -679,6 +1037,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSourceOnly() {
+        if (_uiState.value.isPanelMode) {
+            sendCommand(".updatesc", "Perintah .updatesc dikirim ke server Panel.")
+            return
+        }
         if (_uiState.value.setupProgress.running) return
         viewModelScope.launch {
             showBanner("Memperbarui source code dari GitHub...")

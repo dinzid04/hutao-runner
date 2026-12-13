@@ -264,8 +264,9 @@ fun SettingsScreen(
             )
             IosRowDivider()
             NavRow(
-                label = "Persiapan Runtime",
-                detail = "Node 24 LTS",
+                label = "Mode Runtime & Persiapan",
+                detail = if (state.isPanelMode) "Panel Pterodactyl" else "Lokal Node 24",
+                accentDetail = state.isPanelMode,
                 onClick = onOpenSetup
             )
         }

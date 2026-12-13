@@ -97,7 +97,7 @@ fun BotScreen(
     onSelectMenuStyle: (Int) -> Unit
 ) {
     val c = LocalIosColors.current
-    val readyToRun = state.scReady && state.depsReady
+    val readyToRun = state.isPanelMode || (state.scReady && state.depsReady)
     var showMenuStylePicker by remember { mutableStateOf(false) }
 
     Column(
@@ -290,11 +290,15 @@ fun BotScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         val subtitle = buildString {
-                            if (state.botNumber.isNotBlank()) {
-                                append("+${state.botNumber.trimStart('+')}")
-                                append(" · ")
+                            if (state.isPanelMode) {
+                                append("Panel · ${state.panelServerName.ifBlank { state.panelConfig.serverId }}")
+                            } else {
+                                if (state.botNumber.isNotBlank()) {
+                                    append("+${state.botNumber.trimStart('+')}")
+                                    append(" · ")
+                                }
+                                append("Node ${state.nodeVersion.removePrefix("v").substringBefore(".")} LTS")
                             }
-                            append("Node ${state.nodeVersion.removePrefix("v").substringBefore(".")} LTS")
                         }
                         Text(
                             text = subtitle,
@@ -349,9 +353,15 @@ fun BotScreen(
                         )
                         Box(modifier = Modifier.width(1.dp).height(30.dp).background(c.divider))
                         TelemetryCell(
-                            label = "PLUGIN",
-                            value = if (state.pluginCount > 0) "${state.pluginCount} aktif" else "--",
-                            valueColor = if (state.pluginCount > 0) c.statusGreen else c.textSecondary,
+                            label = if (state.isPanelMode) "CPU" else "PLUGIN",
+                            value = if (state.isPanelMode) {
+                                String.format(java.util.Locale.US, "%.1f%%", state.panelCpuPercent)
+                            } else if (state.pluginCount > 0) {
+                                "${state.pluginCount} aktif"
+                            } else {
+                                "--"
+                            },
+                            valueColor = if (state.isPanelMode || state.pluginCount > 0) c.statusGreen else c.textSecondary,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -378,7 +388,7 @@ fun BotScreen(
                         modifier = Modifier.weight(1f)
                     )
                     IosPillSecondaryButton(
-                        text = "↓ Sync GitHub",
+                        text = if (state.isPanelMode) "↓ Update SC" else "↓ Sync GitHub",
                         onClick = onUpdateSc,
                         modifier = Modifier.weight(1f)
                     )

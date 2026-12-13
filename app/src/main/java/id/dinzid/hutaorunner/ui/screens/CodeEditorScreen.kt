@@ -1,6 +1,5 @@
 package id.dinzid.hutaorunner.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,14 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -40,7 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import id.dinzid.hutaorunner.data.CodeEditorState
-import id.dinzid.hutaorunner.ui.components.IosPillPrimaryButton
+import id.dinzid.hutaorunner.ui.components.GitHubMarkdownView
 import id.dinzid.hutaorunner.ui.theme.LocalIosColors
 import id.dinzid.hutaorunner.ui.utils.TerminalHighlighter
 
@@ -48,11 +45,21 @@ import id.dinzid.hutaorunner.ui.utils.TerminalHighlighter
 fun CodeEditorScreen(
     editor: CodeEditorState,
     onContentChange: (String) -> Unit,
+    onToggleMarkdownPreview: () -> Unit,
     onSave: () -> Unit,
     onSaveAndReload: () -> Unit,
     onBack: () -> Unit
 ) {
     val c = LocalIosColors.current
+    val isMarkdown = editor.extension == "MD" || editor.extension == "MARKDOWN"
+    val isPreview = isMarkdown && editor.markdownPreview
+    val isPluginFile = editor.relativePath.contains("plugins/") || editor.extension in listOf("JS", "TS", "MJS", "CJS")
+
+    val topBg = if (isPreview) c.surface else TerminalHighlighter.TermBarBg
+    val topFg = if (isPreview) c.textPrimary else TerminalHighlighter.DefaultTermFg
+    val topMuted = if (isPreview) c.textSecondary else TerminalHighlighter.TermMuted
+    val dividerColor = if (isPreview) c.divider else TerminalHighlighter.TermBorder
+
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
     val lineCount = remember(editor.content) {
@@ -65,211 +72,211 @@ fun CodeEditorScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(if (isPreview) c.canvas else TerminalHighlighter.DefaultTermBg)
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 8.dp, bottom = 12.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(topBg)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 64.dp, minHeight = 40.dp)
+                    .defaultMinSize(minWidth = 40.dp, minHeight = 36.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onBack() },
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = "‹ Files",
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "‹",
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Medium,
                     color = c.accent
                 )
             }
 
             Column(
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = editor.fileName,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = topFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (editor.dirty) {
+                        Text(
+                            text = "●",
+                            fontSize = 9.sp,
+                            color = Color(0xFFE3B341)
+                        )
+                    }
+                }
                 Text(
-                    text = editor.fileName,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = c.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${editor.relativePath} · ${editor.extension}",
+                    text = "${editor.relativePath} · $lineCount baris",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.5.sp,
-                    color = c.textSecondary,
+                    color = topMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (isMarkdown) {
+                    Text(
+                        text = if (isPreview) "Kode" else "Pratinjau",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isPreview) c.accent else Color(0xFF58A6FF),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onToggleMarkdownPreview() }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (!isPreview) {
+                    if (isPluginFile) {
+                        Text(
+                            text = "Reload",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF7EE787),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(enabled = !editor.saving) { onSaveAndReload() }
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                        )
+                    }
+                    Text(
+                        text = if (editor.saving) "..." else "Simpan",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFF7B72),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = !editor.saving) { onSave() }
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.9.dp, color = dividerColor)
+
+        if (isPreview) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(15.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFFD92D34), Color(0xFFB51F25))))
-                    .clickable(enabled = !editor.saving) { onSave() }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(c.surface)
+                    .verticalScroll(vScroll)
             ) {
+                GitHubMarkdownView(markdown = editor.content)
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(vScroll)
+                    .padding(vertical = 10.dp)
+            ) {
+                val gutterText = remember(lineCount) {
+                    (1..lineCount).joinToString("\n")
+                }
                 Text(
-                    text = if (editor.saving) "..." else "Simpan",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    text = gutterText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    lineHeight = 19.sp,
+                    color = Color(0xFF484F58),
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .width(42.dp)
+                        .padding(end = 10.dp)
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(18.dp),
-            color = TerminalHighlighter.DefaultTermBg,
-            border = BorderStroke(1.dp, TerminalHighlighter.TermBorder)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(TerminalHighlighter.TermBarBg)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .width(1.dp)
+                        .height((lineCount * 19 + 40).dp)
+                        .background(Color(0xFF21262D))
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(hScroll)
+                        .padding(horizontal = 12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFF2A2416)) {
-                            Text(
-                                text = editor.extension.take(4),
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFBBF24),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Text(
-                            text = if (editor.dirty) "Belum disimpan" else "Tersimpan",
+                    BasicTextField(
+                        value = editor.content,
+                        onValueChange = onContentChange,
+                        textStyle = TextStyle(
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = if (editor.dirty) Color(0xFFFBBF24) else Color(0xFF4ADE80)
-                        )
-                    }
-                    Text(
-                        text = "$lineCount baris · UTF-8",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.5.sp,
-                        color = TerminalHighlighter.TermMuted
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp,
+                            color = TerminalHighlighter.DefaultTermFg
+                        ),
+                        cursorBrush = SolidColor(Color(0xFFFF7B72)),
+                        visualTransformation = visualTransform,
+                        modifier = Modifier.defaultMinSize(minWidth = 340.dp, minHeight = 420.dp)
                     )
                 }
-                HorizontalDivider(thickness = 1.dp, color = TerminalHighlighter.TermBorder)
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(vScroll)
-                        .padding(vertical = 10.dp)
-                ) {
-                    val gutterText = remember(lineCount) {
-                        (1..lineCount).joinToString("\n")
-                    }
-                    Text(
-                        text = gutterText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 19.sp,
-                        color = Color(0xFF4B5563),
-                        textAlign = TextAlign.End,
-                        modifier = Modifier
-                            .width(42.dp)
-                            .padding(end = 8.dp)
-                    )
+            HorizontalDivider(thickness = 0.8.dp, color = TerminalHighlighter.TermBorder)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TerminalHighlighter.TermBarBg)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val symbols = listOf(
+                    "Tab" to "  ",
+                    "{ }" to "{\n  \n}",
+                    "( )" to "()",
+                    "[ ]" to "[]",
+                    "=>" to " => ",
+                    "//" to "// ",
+                    "' '" to "''",
+                    ";" to ";",
+                    "async" to "async ",
+                    "await" to "await "
+                )
+                symbols.forEach { (label, insert) ->
                     Box(
                         modifier = Modifier
-                            .width(1.dp)
-                            .height((lineCount * 19 + 40).dp)
-                            .background(Color(0xFF1E2430))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(hScroll)
-                            .padding(horizontal = 10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onContentChange(editor.content + insert) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        BasicTextField(
-                            value = editor.content,
-                            onValueChange = onContentChange,
-                            textStyle = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 19.sp,
-                                color = TerminalHighlighter.DefaultTermFg
-                            ),
-                            cursorBrush = SolidColor(Color(0xFFFB7185)),
-                            visualTransformation = visualTransform,
-                            modifier = Modifier.defaultMinSize(minWidth = 320.dp, minHeight = 320.dp)
+                        Text(
+                            text = label,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TerminalHighlighter.DefaultTermFg
                         )
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val symbols = listOf(
-                "{ }" to "{\n  \n}",
-                "( )" to "()",
-                "=>" to " => ",
-                "' '" to "''",
-                ";" to ";",
-                "Tab" to "  ",
-                "async" to "async ",
-                "await" to "await "
-            )
-            symbols.forEach { (label, insert) ->
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onContentChange(editor.content + insert) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF1C222D),
-                    border = BorderStroke(0.8.dp, Color(0xFF2D3646))
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        IosPillPrimaryButton(
-            text = if (editor.saving) "Menyimpan..." else "Simpan & Muat Ulang Plugin",
-            onClick = onSaveAndReload,
-            enabled = !editor.saving,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }

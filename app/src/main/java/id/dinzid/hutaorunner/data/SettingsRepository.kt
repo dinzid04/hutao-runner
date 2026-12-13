@@ -100,6 +100,26 @@ class SettingsRepository(private val context: Context) {
         prefs.edit().putString("pairing_phone", phone).apply()
     }
 
+    fun loadPanelConfig(): PanelConfig {
+        val rawMode = prefs.getString("runtime_mode", RuntimeMode.LOCAL.name)
+        val mode = RuntimeMode.entries.firstOrNull { it.name == rawMode } ?: RuntimeMode.LOCAL
+        return PanelConfig(
+            mode = mode,
+            panelUrl = prefs.getString("panel_url", "") ?: "",
+            apiKey = prefs.getString("panel_apikey", "") ?: "",
+            serverId = prefs.getString("panel_server_id", "") ?: ""
+        )
+    }
+
+    fun savePanelConfig(config: PanelConfig) {
+        prefs.edit()
+            .putString("runtime_mode", config.mode.name)
+            .putString("panel_url", config.panelUrl.trim())
+            .putString("panel_apikey", config.apiKey.trim())
+            .putString("panel_server_id", config.serverId.trim())
+            .apply()
+    }
+
     private fun extractString(src: String, key: String, fallback: String = ""): String {
         val re = Regex("""global\.${Regex.escape(key)}\s*=\s*['"]([^'"]*)['"]""")
         return re.find(src)?.groupValues?.getOrNull(1) ?: fallback
@@ -170,6 +190,10 @@ class SettingsRepository(private val context: Context) {
         val file = BotPaths.settingsFile(context)
         if (!file.exists()) return BotConfig()
         val src = runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+        return parseBotConfigFromSource(src)
+    }
+
+    fun parseBotConfigFromSource(src: String): BotConfig {
         if (src.isBlank()) return BotConfig()
 
         val ownerDirect = Regex("""global\.owner\s*=\s*\[?\s*['"]([0-9]{6,18})['"]""").find(src)?.groupValues?.getOrNull(1)
@@ -323,7 +347,12 @@ class SettingsRepository(private val context: Context) {
         if (!file.exists()) {
             throw IllegalStateException("File settings.js belum ada. Jalankan Persiapan terlebih dahulu.")
         }
-        var src = file.readText(Charsets.UTF_8)
+        val updated = applyBotConfigToSource(file.readText(Charsets.UTF_8), config)
+        file.writeText(updated, Charsets.UTF_8)
+    }
+
+    fun applyBotConfigToSource(initialSrc: String, config: BotConfig): String {
+        var src = initialSrc
 
         val safeOwner = config.ownerNumber.filter { it.isDigit() }
         if (safeOwner.isNotEmpty()) {
@@ -426,7 +455,7 @@ class SettingsRepository(private val context: Context) {
             x
         }
 
-        file.writeText(src, Charsets.UTF_8)
+        return src
     }
 
     fun backupSessionZip(): Result<File> = runCatching {

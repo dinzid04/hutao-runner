@@ -93,38 +93,27 @@ fun TerminalScreen(
                 letterSpacing = (-0.6).sp,
                 color = c.textPrimary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Salin",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textSecondary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onCopyLogs() },
-                    shape = RoundedCornerShape(14.dp),
-                    color = c.surface,
-                    border = BorderStroke(0.8.dp, c.hairline)
-                ) {
-                    Text(
-                        text = "Salin",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = c.textPrimary,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                    )
-                }
-                Surface(
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onCopyLogs() }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "Hapus",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = c.accent,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onClear() },
-                    shape = RoundedCornerShape(14.dp),
-                    color = c.accentSoft
-                ) {
-                    Text(
-                        text = "Hapus",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = c.accent,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                    )
-                }
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onClear() }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
             }
         }
 
@@ -163,7 +152,11 @@ fun TerminalScreen(
                         Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(Color(0xFF27C93F)))
                     }
                     Text(
-                        text = "node ${state.nodeVersion} · hutao-md",
+                        text = if (state.isPanelMode) {
+                            "panel · ${state.panelServerName.ifBlank { state.panelConfig.serverId }}"
+                        } else {
+                            "node ${state.nodeVersion} · hutao-md"
+                        },
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,

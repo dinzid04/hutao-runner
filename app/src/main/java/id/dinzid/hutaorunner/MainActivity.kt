@@ -151,6 +151,7 @@ private fun HuTaoRunnerApp(
                 CodeEditorScreen(
                     editor = state.editor,
                     onContentChange = { vm.updateEditorContent(it) },
+                    onToggleMarkdownPreview = { vm.toggleMarkdownPreview() },
                     onSave = { vm.saveEditorFile(reloadPlugins = false) },
                     onSaveAndReload = { vm.saveEditorFile(reloadPlugins = true) },
                     onBack = { vm.closeEditor() }
@@ -162,6 +163,9 @@ private fun HuTaoRunnerApp(
                     onBack = { showSetup = false },
                     onStartSetup = { vm.runFullSetup() },
                     onRequestBattery = onRequestBattery,
+                    onUpdatePanelConfig = { vm.updatePanelConfigFields(it) },
+                    onConnectPanel = { vm.connectAndActivatePanel() },
+                    onSwitchToLocal = { vm.switchToLocalMode() },
                     onFinishToBot = {
                         showSetup = false
                         activeTab = RunnerTab.BOT

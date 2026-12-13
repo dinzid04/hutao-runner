@@ -1,7 +1,6 @@
 package id.dinzid.hutaorunner.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -34,8 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -47,6 +43,7 @@ import id.dinzid.hutaorunner.data.FileEntry
 import id.dinzid.hutaorunner.data.FileManagerRepository
 import id.dinzid.hutaorunner.data.PluginTemplate
 import id.dinzid.hutaorunner.data.RunnerUiState
+import id.dinzid.hutaorunner.ui.components.FileTypeIcon
 import id.dinzid.hutaorunner.ui.components.IosGroupedCard
 import id.dinzid.hutaorunner.ui.components.IosRowDivider
 import id.dinzid.hutaorunner.ui.components.IosSectionHeader
@@ -96,18 +93,29 @@ fun FilesScreen(
                 letterSpacing = (-0.6).sp,
                 color = c.textPrimary
             )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Brush.verticalGradient(listOf(Color(0xFFD92D34), Color(0xFFB51F25))))
-                    .clickable { showCreateMenu = true }
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
+                    text = "Unggah",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onTriggerUpload() }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
+                Text(
                     text = "+ Baru",
-                    fontSize = 13.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = c.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showCreateMenu = true }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
                 )
             }
         }
@@ -117,8 +125,8 @@ fun FilesScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
-            shape = RoundedCornerShape(12.dp),
+                .height(38.dp),
+            shape = RoundedCornerShape(11.dp),
             color = c.segmentTrack
         ) {
             Box(
@@ -145,87 +153,79 @@ fun FilesScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(9.dp))
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(11.dp),
-            color = c.surface,
-            border = BorderStroke(0.8.dp, c.hairline)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "hutao-md",
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (state.currentFilePath.isEmpty()) c.accent else c.textSecondary,
-                    modifier = Modifier.clickable { onOpenDirectory("") }
-                )
-                val segs = state.currentFilePath.split("/").filter { it.isNotBlank() }
-                segs.forEachIndexed { idx, seg ->
-                    Text(
-                        text = " / ",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        color = c.textSecondary
-                    )
-                    val pathTo = segs.take(idx + 1).joinToString("/")
-                    val isLast = idx == segs.lastIndex
-                    Text(
-                        text = seg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isLast) c.accent else c.textSecondary,
-                        modifier = Modifier.clickable { onOpenDirectory(pathTo) }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(9.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            QuickChip("+ Plugin JS") { createMode = CreateDialogMode.PLUGIN_JS }
-            QuickChip("+ Plugin TS") { createMode = CreateDialogMode.PLUGIN_TS }
-            QuickChip("+ Folder") { createMode = CreateDialogMode.FOLDER }
-            QuickChip("↑ Unggah") { onTriggerUpload() }
-            if (state.currentFilePath != "src/plugins") {
-                QuickChip("Plugins", accent = true) { onOpenDirectory("src/plugins") }
+            val rootLabel = if (state.isPanelMode) "panel" else "hutao-md"
+            Text(
+                text = rootLabel,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (state.currentFilePath.isEmpty()) c.accent else c.textSecondary,
+                modifier = Modifier.clickable { onOpenDirectory("") }
+            )
+            val segs = state.currentFilePath.split("/").filter { it.isNotBlank() }
+            segs.forEachIndexed { idx, seg ->
+                Text(
+                    text = " / ",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = c.textSecondary
+                )
+                val pathTo = segs.take(idx + 1).joinToString("/")
+                val isLast = idx == segs.lastIndex
+                Text(
+                    text = seg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    fontWeight = if (isLast) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isLast) c.accent else c.textSecondary,
+                    modifier = Modifier.clickable { onOpenDirectory(pathTo) }
+                )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IosSectionHeader("Isi Direktori (${state.fileEntries.size} item)")
-            if (state.currentFilePath.isNotEmpty()) {
-                Text(
-                    text = "‹ Naik Folder",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = c.accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onNavigateUp() }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+            val sourceTag = if (state.isPanelMode) "Panel · ${state.fileEntries.size} item" else "${state.fileEntries.size} item"
+            IosSectionHeader("Isi Direktori ($sourceTag)")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (state.currentFilePath != "src/plugins") {
+                    Text(
+                        text = "Plugins",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onOpenDirectory("src/plugins") }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+                if (state.currentFilePath.isNotEmpty()) {
+                    Text(
+                        text = "‹ Naik",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.accent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onNavigateUp() }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
 
@@ -245,7 +245,7 @@ fun FilesScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Buat plugin baru, file, atau unggah dari penyimpanan perangkat.",
+                        text = "Ketuk + Baru untuk membuat plugin, file, atau folder.",
                         fontSize = 13.sp,
                         color = c.textSecondary
                     )
@@ -257,6 +257,7 @@ fun FilesScreen(
                     itemsIndexed(state.fileEntries, key = { _, item -> item.relativePath }) { index, entry ->
                         FileRow(
                             entry = entry,
+                            isPanelMode = state.isPanelMode,
                             onOpen = {
                                 if (entry.isDirectory) onOpenDirectory(entry.relativePath)
                                 else onOpenFile(entry.relativePath)
@@ -264,7 +265,7 @@ fun FilesScreen(
                             onMore = { actionTarget = entry }
                         )
                         if (index < state.fileEntries.lastIndex) {
-                            IosRowDivider(startPadding = 68)
+                            IosRowDivider(startPadding = 64)
                         }
                     }
                 }
@@ -390,7 +391,7 @@ fun FilesScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!target.isDirectory) {
-                        ModalMenuItem("Buka di Code Editor") {
+                        ModalMenuItem("Buka File") {
                             actionTarget = null
                             onOpenFile(target.relativePath)
                         }
@@ -477,27 +478,6 @@ fun FilesScreen(
 }
 
 @Composable
-private fun QuickChip(text: String, accent: Boolean = false, onClick: () -> Unit) {
-    val c = LocalIosColors.current
-    Surface(
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable { onClick() },
-        shape = RoundedCornerShape(16.dp),
-        color = if (accent) c.accentSoft else c.surface,
-        border = BorderStroke(0.8.dp, if (accent) c.errorBorder else c.hairline)
-    ) {
-        Text(
-            text = text,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (accent) c.accent else c.textPrimary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
-    }
-}
-
-@Composable
 private fun ModalMenuItem(label: String, destructive: Boolean = false, onClick: () -> Unit) {
     val c = LocalIosColors.current
     Surface(
@@ -522,42 +502,20 @@ private fun ModalMenuItem(label: String, destructive: Boolean = false, onClick: 
 @Composable
 private fun FileRow(
     entry: FileEntry,
+    isPanelMode: Boolean,
     onOpen: () -> Unit,
     onMore: () -> Unit
 ) {
     val c = LocalIosColors.current
-    val (badgeBg, badgeFg) = when (entry.extension) {
-        "DIR" -> Color(0xFFEFF6FF) to Color(0xFF2563EB)
-        "JS", "CJS", "MJS" -> Color(0xFFFEF3C7) to Color(0xFFB45309)
-        "TS", "TSX" -> Color(0xFFE0F2FE) to Color(0xFF0284C7)
-        "JSON" -> Color(0xFFE7F8EE) to Color(0xFF0F7A38)
-        "PNG", "JPG", "JPEG", "WEBP" -> Color(0xFFFDECEE) to Color(0xFFC4252B)
-        else -> c.secondaryBtnBg to c.textSecondary
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 58.dp)
+            .defaultMinSize(minHeight = 56.dp)
             .clickable { onOpen() }
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(badgeBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = entry.extension.take(4),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = badgeFg
-            )
-        }
+        FileTypeIcon(isDirectory = entry.isDirectory, extension = entry.extension)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -568,10 +526,11 @@ private fun FileRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val meta = if (entry.isDirectory) {
-                "${entry.childCount} item · ${FileManagerRepository.formatDate(entry.lastModified)}"
-            } else {
-                "${FileManagerRepository.formatSize(entry.sizeBytes)} · ${FileManagerRepository.formatDate(entry.lastModified)}"
+            val dateStr = FileManagerRepository.formatDate(entry.lastModified)
+            val meta = when {
+                entry.isDirectory && isPanelMode -> if (dateStr.isNotEmpty()) "Folder · $dateStr" else "Folder"
+                entry.isDirectory -> "${entry.childCount} item · $dateStr"
+                else -> "${FileManagerRepository.formatSize(entry.sizeBytes)} · $dateStr"
             }
             Text(
                 text = meta,
@@ -582,14 +541,14 @@ private fun FileRow(
         }
         Box(
             modifier = Modifier
-                .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .defaultMinSize(minWidth = 36.dp, minHeight = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .clickable { onMore() },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "•••",
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 color = c.textSecondary
             )
