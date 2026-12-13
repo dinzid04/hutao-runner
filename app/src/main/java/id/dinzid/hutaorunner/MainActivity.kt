@@ -47,9 +47,11 @@ import id.dinzid.hutaorunner.data.RunnerViewModel
 import id.dinzid.hutaorunner.ui.components.IosFloatingTabBar
 import id.dinzid.hutaorunner.ui.components.RunnerTab
 import id.dinzid.hutaorunner.ui.screens.BotScreen
-import id.dinzid.hutaorunner.ui.screens.LogScreen
+import id.dinzid.hutaorunner.ui.screens.CodeEditorScreen
+import id.dinzid.hutaorunner.ui.screens.FilesScreen
 import id.dinzid.hutaorunner.ui.screens.SettingsScreen
 import id.dinzid.hutaorunner.ui.screens.SetupScreen
+import id.dinzid.hutaorunner.ui.screens.TerminalScreen
 import id.dinzid.hutaorunner.ui.theme.HuTaoRunnerTheme
 import id.dinzid.hutaorunner.ui.theme.LocalIosColors
 import kotlinx.coroutines.delay
@@ -60,6 +62,14 @@ class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    private val fileUploadLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            vm.importFileFromUri(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,7 +94,8 @@ class MainActivity : ComponentActivity() {
 
                 HuTaoRunnerApp(
                     vm = vm,
-                    onRequestBattery = { openBatteryOptimizationPrompt() }
+                    onRequestBattery = { openBatteryOptimizationPrompt() },
+                    onPickUploadFile = { fileUploadLauncher.launch(arrayOf("*/*")) }
                 )
             }
         }
@@ -114,7 +125,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HuTaoRunnerApp(
     vm: RunnerViewModel,
-    onRequestBattery: () -> Unit
+    onRequestBattery: () -> Unit,
+    onPickUploadFile: () -> Unit
 ) {
     val state by vm.uiState.collectAsState()
     val c = LocalIosColors.current
@@ -134,54 +146,90 @@ private fun HuTaoRunnerApp(
             .background(c.canvas)
             .statusBarsPadding()
     ) {
-        if (showSetup) {
-            SetupScreen(
-                state = state,
-                onBack = { showSetup = false },
-                onStartSetup = { vm.runFullSetup() },
-                onRequestBattery = onRequestBattery,
-                onFinishToBot = {
-                    showSetup = false
-                    activeTab = RunnerTab.BOT
-                }
-            )
-        } else {
-            when (activeTab) {
-                RunnerTab.BOT -> BotScreen(
-                    state = state,
-                    onStart = { vm.startBot() },
-                    onStop = { vm.stopBot() },
-                    onRestart = { vm.restartBot() },
-                    onPhoneChange = { vm.updatePhoneInput(it) },
-                    onRequestPairing = { vm.requestPairingCode() },
-                    onCopyPairing = { vm.copyPairingCode() },
-                    onUpdateSc = { vm.updateSourceOnly() },
-                    onOpenSetup = { showSetup = true },
-                    onOpenLogs = { activeTab = RunnerTab.LOG }
-                )
-                RunnerTab.LOG -> LogScreen(
-                    state = state,
-                    onFilterChange = { vm.setLogFilter(it) },
-                    onClear = { vm.clearLogs() },
-                    onCommandChange = { vm.updateCommandInput(it) },
-                    onSubmitCommand = { vm.submitCommand() }
-                )
-                RunnerTab.ATUR -> SettingsScreen(
-                    state = state,
-                    onConfigChange = { vm.updateBotConfig(it) },
-                    onSaveConfig = { vm.saveBotConfig() },
-                    onThemeChange = { vm.updateTheme(it) },
-                    onOpenSetup = { showSetup = true },
-                    onUpdateSc = { vm.updateSourceOnly() },
-                    onBackupSession = { vm.backupSession() }
+        when {
+            state.editor.isOpen -> {
+                CodeEditorScreen(
+                    editor = state.editor,
+                    onContentChange = { vm.updateEditorContent(it) },
+                    onSave = { vm.saveEditorFile(reloadPlugins = false) },
+                    onSaveAndReload = { vm.saveEditorFile(reloadPlugins = true) },
+                    onBack = { vm.closeEditor() }
                 )
             }
+            showSetup -> {
+                SetupScreen(
+                    state = state,
+                    onBack = { showSetup = false },
+                    onStartSetup = { vm.runFullSetup() },
+                    onRequestBattery = onRequestBattery,
+                    onFinishToBot = {
+                        showSetup = false
+                        activeTab = RunnerTab.BOT
+                    }
+                )
+            }
+            else -> {
+                when (activeTab) {
+                    RunnerTab.BOT -> BotScreen(
+                        state = state,
+                        onStart = { vm.startBot() },
+                        onStop = { vm.stopBot() },
+                        onRestart = { vm.restartBot() },
+                        onPhoneChange = { vm.updatePhoneInput(it) },
+                        onRequestPairing = { vm.requestPairingCode() },
+                        onCopyPairing = { vm.copyPairingCode() },
+                        onUpdateSc = { vm.updateSourceOnly() },
+                        onOpenSetup = { showSetup = true },
+                        onOpenTerminal = { activeTab = RunnerTab.TERMINAL },
+                        onOpenSettings = { activeTab = RunnerTab.ATUR },
+                        onToggleAudioMenu = { vm.toggleAudioMenuQuick(it) },
+                        onToggleTelegram = { vm.toggleTelegramQuick(it) },
+                        onSelectMenuStyle = { vm.setMenuStyleQuick(it) }
+                    )
+                    RunnerTab.TERMINAL -> TerminalScreen(
+                        state = state,
+                        onFilterChange = { vm.setLogFilter(it) },
+                        onCopyLogs = { vm.copyAllLogs() },
+                        onClear = { vm.clearLogs() },
+                        onCommandChange = { vm.updateCommandInput(it) },
+                        onSubmitCommand = { vm.submitCommand() }
+                    )
+                    RunnerTab.FILES -> FilesScreen(
+                        state = state,
+                        onSearchChange = { vm.updateFileSearch(it) },
+                        onOpenDirectory = { vm.openDirectory(it) },
+                        onNavigateUp = { vm.navigateUpDirectory() },
+                        onOpenFile = { vm.openFileInEditor(it) },
+                        onCreatePlugin = { n, cat, tpl -> vm.createPluginFromTemplate(n, cat, tpl) },
+                        onCreateFile = { vm.createEmptyFile(it) },
+                        onCreateFolder = { vm.createFolder(it) },
+                        onRenameEntry = { rel, n -> vm.renameFileEntry(rel, n) },
+                        onDuplicateEntry = { vm.duplicateFileEntry(it) },
+                        onDeleteEntry = { vm.deleteFileEntry(it) },
+                        onTriggerUpload = onPickUploadFile
+                    )
+                    RunnerTab.ATUR -> SettingsScreen(
+                        state = state,
+                        onConfigChange = { vm.updateBotConfig(it) },
+                        onSaveConfig = { vm.saveBotConfig() },
+                        onThemeChange = { vm.updateTheme(it) },
+                        onOpenSetup = { showSetup = true },
+                        onOpenRawSettings = { vm.openFileInEditor("settings.js") },
+                        onBackupSession = { vm.backupSession() }
+                    )
+                }
 
-            IosFloatingTabBar(
-                current = activeTab,
-                onSelect = { activeTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+                IosFloatingTabBar(
+                    current = activeTab,
+                    onSelect = { tab ->
+                        activeTab = tab
+                        if (tab == RunnerTab.FILES) {
+                            vm.refreshFileList()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -190,7 +238,7 @@ private fun HuTaoRunnerApp(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(horizontal = 20.dp, vertical = 10.dp)
+                .padding(horizontal = 18.dp, vertical = 10.dp)
         ) {
             Surface(
                 modifier = Modifier

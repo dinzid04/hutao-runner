@@ -9,6 +9,10 @@ const nodeCrypto = require('crypto');
 const { PassThrough } = require('stream');
 const { Blob } = require('buffer');
 
+process.env.FORCE_COLOR = '3';
+process.env.COLORTERM = 'truecolor';
+process.env.TERM = 'xterm-256color';
+
 try {
   dns.setServers(['1.1.1.1', '8.8.8.8', '1.0.0.1', '8.8.4.4']);
 } catch (_) {}
@@ -43,7 +47,7 @@ const startedClock = (() => {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 })();
 
-const MAX_LOGS = 400;
+const MAX_LOGS = 500;
 const logs = [];
 let nextLogId = 1;
 let onlineState = false;
@@ -53,9 +57,14 @@ let pairingCode = '';
 let bootError = '';
 let awaitingMethodPrompt = false;
 let awaitingPhonePrompt = false;
+let lineBufferOut = '';
+let lineBufferErr = '';
 
 function stripAnsi(input) {
-  return String(input || '').replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
+  return String(input || '')
+    .replace(/\x1B\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\x1B\][^\x07]*\x07/g, '')
+    .replace(/\r/g, '');
 }
 
 function nowHHMM() {
@@ -63,9 +72,9 @@ function nowHHMM() {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-function classifyLog(line, isErr) {
-  if (isErr || /error|gagal|exception|unhandled|fatal|crash|syntaxerror/i.test(line)) return 'Error';
-  if (/OWNER|PRIVATE|GROUP|Pesan|Pairing|ONLINE|CONNECTED|WA/i.test(line)) return 'WA';
+function classifyLog(plainLine, isErr) {
+  if (isErr || /error|gagal|exception|unhandled|fatal|crash|syntaxerror/i.test(plainLine)) return 'Error';
+  if (/OWNER|PRIVATE|GROUP|Pesan|Pairing|ONLINE|CONNECTED|WA|Kontak|Lokasi|JID/i.test(plainLine)) return 'WA';
   return 'Sistem';
 }
 
@@ -75,71 +84,106 @@ function formatPairingCode(raw) {
   return String(raw || '').trim();
 }
 
-function pushLog(rawText, isErr = false) {
-  const cleaned = stripAnsi(rawText);
-  const lines = cleaned.split('\n');
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) continue;
+function appendLogLine(rawLine, isErr) {
+  const cleanRaw = String(rawLine || '').replace(/\r/g, '').replace(/\x1B\[2J|\x1B\[3J|\x1B\[H|\x1Bc/g, '');
+  const plain = stripAnsi(cleanRaw);
+  const trimmed = plain.trim();
+  if (!trimmed && !cleanRaw) return;
 
-    if (/Metode koneksi|1\.\s*Pairing Code/i.test(line)) {
-      awaitingMethodPrompt = true;
-    }
-    if (/Masukkan Nomor WhatsApp/i.test(line)) {
-      awaitingMethodPrompt = false;
-      awaitingPhonePrompt = true;
-    }
-    if (/Nomor siap digunakan|Headless Pairing/i.test(line)) {
-      awaitingMethodPrompt = false;
-      awaitingPhonePrompt = false;
-    }
+  if (/Metode koneksi|1\.\s*Pairing Code/i.test(trimmed)) {
+    awaitingMethodPrompt = true;
+  }
+  if (/Masukkan Nomor WhatsApp/i.test(trimmed)) {
+    awaitingMethodPrompt = false;
+    awaitingPhonePrompt = true;
+  }
+  if (/Nomor siap digunakan|Headless Pairing/i.test(trimmed)) {
+    awaitingMethodPrompt = false;
+    awaitingPhonePrompt = false;
+  }
 
-    const explicitMatch = line.match(/PAIRING\s*CODE\s*:\s*([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8})/i);
-    if (explicitMatch) {
-      pairingCode = formatPairingCode(explicitMatch[1]);
-    } else {
-      const codeMatch = line.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
-      if (codeMatch && /pair|kode|code/i.test(cleaned)) {
-        pairingCode = codeMatch[1];
-      } else if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(line)) {
-        pairingCode = line;
-      }
-    }
-
-    if (/ONLINE\s+HuTao|HuTao\s*-\s*MD\s+Ready|Bot berhasil terhubung/i.test(line)) {
-      onlineState = true;
-      bootError = '';
-    }
-    const numMatch = line.match(/Nomor\s*:\s*(\+?\d{8,16})/i);
-    if (numMatch) {
-      botNumber = numMatch[1];
-    }
-
-    logs.push({
-      id: nextLogId++,
-      time: nowHHMM(),
-      tag: classifyLog(line, isErr),
-      text: line.slice(0, 500)
-    });
-    if (logs.length > MAX_LOGS) {
-      logs.splice(0, logs.length - MAX_LOGS);
+  const explicitMatch = trimmed.match(/PAIRING\s*CODE\s*:\s*([A-Z0-9]{4}-[A-Z0-9]{4}|[A-Z0-9]{8})/i);
+  if (explicitMatch) {
+    pairingCode = formatPairingCode(explicitMatch[1]);
+  } else {
+    const codeMatch = trimmed.match(/\b([A-Z0-9]{4}-[A-Z0-9]{4})\b/);
+    if (codeMatch && /pair|kode|code/i.test(trimmed)) {
+      pairingCode = codeMatch[1];
+    } else if (/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(trimmed)) {
+      pairingCode = trimmed;
     }
   }
+
+  if (/ONLINE\s+HuTao|HuTao\s*-\s*MD\s+Ready|Bot berhasil terhubung/i.test(trimmed)) {
+    onlineState = true;
+    bootError = '';
+  }
+  const numMatch = trimmed.match(/Nomor\s*:\s*(\+?\d{8,16})/i);
+  if (numMatch) {
+    botNumber = numMatch[1];
+  }
+
+  logs.push({
+    id: nextLogId++,
+    time: nowHHMM(),
+    tag: classifyLog(trimmed, isErr),
+    text: plain.slice(0, 600),
+    raw: cleanRaw.slice(0, 1400)
+  });
+  if (logs.length > MAX_LOGS) {
+    logs.splice(0, logs.length - MAX_LOGS);
+  }
+}
+
+function ingestChunk(rawText, isErr) {
+  const text = String(rawText || '');
+  if (!text) return;
+  if (isErr) {
+    lineBufferErr += text;
+    const parts = lineBufferErr.split('\n');
+    lineBufferErr = parts.pop() || '';
+    for (const part of parts) appendLogLine(part, true);
+    if (lineBufferErr.length > 0 && /[:>?]\s*$/.test(stripAnsi(lineBufferErr))) {
+      appendLogLine(lineBufferErr, true);
+      lineBufferErr = '';
+    }
+  } else {
+    lineBufferOut += text;
+    const parts = lineBufferOut.split('\n');
+    lineBufferOut = parts.pop() || '';
+    for (const part of parts) appendLogLine(part, false);
+    if (lineBufferOut.length > 0 && /[:>?]\s*$/.test(stripAnsi(lineBufferOut))) {
+      appendLogLine(lineBufferOut, false);
+      lineBufferOut = '';
+    }
+  }
+}
+
+function pushSystemLog(msg, isErr = false) {
+  const color = isErr ? '\x1B[38;2;251;113;133m' : '\x1B[38;2;56;189;248m';
+  appendLogLine(`${color}${msg}\x1B[0m`, isErr);
 }
 
 const origStdoutWrite = process.stdout.write.bind(process.stdout);
 const origStderrWrite = process.stderr.write.bind(process.stderr);
 
+try {
+  process.stdout.isTTY = true;
+  process.stdout.columns = 64;
+  process.stdout.hasColors = () => true;
+  process.stdout.getColorDepth = () => 24;
+} catch (_) {}
+
 process.stdout.write = (chunk, encoding, cb) => {
   try {
-    pushLog(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk), false);
+    ingestChunk(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk), false);
   } catch (_) {}
   return origStdoutWrite(chunk, encoding, cb);
 };
 
 process.stderr.write = (chunk, encoding, cb) => {
   try {
-    pushLog(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk), true);
+    ingestChunk(Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk), true);
   } catch (_) {}
   return origStderrWrite(chunk, encoding, cb);
 };
@@ -173,25 +217,109 @@ Module._load = function (request, parent, isMain) {
   return origLoad.call(this, request, parent, isMain);
 };
 
-function patchNode18Compat() {
+function patchMenuRendererFix() {
   try {
-    const waProtoPath = path.join(BOT_DIR, 'node_modules', '@whiskeysockets', 'baileys', 'WAProto', 'index.js');
-    if (fs.existsSync(waProtoPath)) {
-      const src = fs.readFileSync(waProtoPath, 'utf8');
-      if (src.includes('import $protobuf from') || src.includes('export const proto') || src.includes('export { $root as default }')) {
-        const patched = src
-          .replace(/import\s+\$protobuf\s+from\s+["']protobufjs\/minimal(?:\.js)?["'];?/g, 'const $protobuf = require("protobufjs/minimal");')
-          .replace(/export\s+const\s+proto\s*=/g, 'const proto =')
-          .replace(/export\s*\{\s*\$root\s+as\s+default\s*\};?/g, 'module.exports = $root;\nmodule.exports.proto = proto;\nmodule.exports.default = $root;');
-        if (patched !== src) {
-          fs.writeFileSync(waProtoPath, patched, 'utf8');
-          pushLog('Patch kompatibilitas Node 18 untuk WAProto berhasil diterapkan.', false);
+    const rendererPath = path.join(BOT_DIR, 'src', 'services', 'menu-renderer.js');
+    if (!fs.existsSync(rendererPath)) return;
+    let src = fs.readFileSync(rendererPath, 'utf8');
+    let changed = false;
+
+    const oldInteractiveBlock = `    const isGroupChat = String(m?.chat || '').endsWith('@g.us');
+    const protoContent = isGroupChat
+        ? {
+            messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+            interactiveMessage: interactivePayload
         }
-      }
+        : {
+            viewOnceMessage: {
+                message: {
+                    messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+                    interactiveMessage: interactivePayload
+                }
+            }
+        };`;
+    const newInteractiveBlock = `    const isGroupChat = String(m?.chat || '').endsWith('@g.us');
+    const protoContent = {
+        messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+        interactiveMessage: interactivePayload
+    };`;
+    if (src.includes(oldInteractiveBlock)) {
+      src = src.replace(oldInteractiveBlock, newInteractiveBlock);
+      changed = true;
+    }
+
+    if (src.includes("Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: false })")) {
+      src = src.replace(
+        "Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: false })",
+        "Dinz.relayMessage(m.chat, msg.message, { messageId: msg.key.id, AI: !isGroupChat })"
+      );
+      changed = true;
+    }
+
+    if (src.includes("Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: false })")) {
+      src = src.replace(
+        "Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: false })",
+        "Dinz.relayMessage(m.chat, elsyaaMsg.message, { messageId: elsyaaMsg.key.id, AI: !isGroupChat })"
+      );
+      changed = true;
+    }
+
+    if (src.includes("Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: false })")) {
+      src = src.replace(
+        "Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: false })",
+        "Dinz.relayMessage(m.chat, nestedMsg.message, { messageId: nestedMsg.key.id, AI: !String(m?.chat || '').endsWith('@g.us') })"
+      );
+      changed = true;
+    }
+
+    const oldNestedWrap = `            const nestedMsg = generateWAMessageFromContent(
+                m.chat,
+                {
+                    viewOnceMessage: {
+                        message: {
+                            interactiveMessage: {`;
+    if (src.includes(oldNestedWrap)) {
+      src = src.replace(
+        oldNestedWrap,
+        `            const nestedMsg = generateWAMessageFromContent(
+                m.chat,
+                {
+                    messageContextInfo: { deviceListMetadata: {}, deviceListMetadataVersion: 2 },
+                    interactiveMessage: {`
+      );
+      src = src.replace(
+        `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
+                            }
+                        }
+                    }
+                },
+                { quoted: m, userJid: Dinz.user?.id }`,
+        `                                ...(mentions.length ? { contextInfo: { mentionedJid: mentions } } : {})
+                    }
+                },
+                { quoted: m, userJid: Dinz.user?.id }`
+      );
+      changed = true;
+    }
+
+    if (changed) {
+      fs.writeFileSync(rendererPath, src, 'utf8');
+      pushSystemLog('[Runner] Patch pengiriman tombol .menu (private & grup) diterapkan.', false);
     }
   } catch (err) {
-    pushLog(`Gagal menerapkan patch WAProto: ${err && err.message ? err.message : String(err)}`, true);
+    pushSystemLog(`[Runner] Skip patch menu-renderer: ${err && err.message ? err.message : String(err)}`, true);
   }
+}
+
+function getPluginCount() {
+  try {
+    const pluginsMod = require(path.join(BOT_DIR, 'src', 'core', 'plugins'));
+    if (pluginsMod && typeof pluginsMod.getLoadedPlugins === 'function') {
+      const list = pluginsMod.getLoadedPlugins();
+      if (Array.isArray(list) && list.length > 0) return list.length;
+    }
+  } catch (_) {}
+  return 0;
 }
 
 try {
@@ -215,7 +343,7 @@ function readBody(req) {
   return new Promise((resolve) => {
     let raw = '';
     req.on('data', (c) => {
-      if (raw.length < 65536) raw += c.toString('utf8');
+      if (raw.length < 131072) raw += c.toString('utf8');
     });
     req.on('end', () => resolve(raw));
     req.on('error', () => resolve(''));
@@ -227,16 +355,23 @@ const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', `http://127.0.0.1:${CONTROL_PORT}`);
     if (req.method === 'GET' && urlObj.pathname === '/status') {
       const mem = process.memoryUsage();
+      const liveNum = botNumber || (global.socket?.user?.id ? String(global.socket.user.id).split(':')[0].split('@')[0] : '');
       return sendJson(res, 200, {
         running: true,
-        online: onlineState,
+        online: onlineState || Boolean(global.socket?.user?.id),
         bootError,
-        botNumber,
+        botNumber: liveNum,
         version: botVersion || 'v2.0.2',
+        nodeVersion: process.version,
         rssMb: Math.round(mem.rss / (1024 * 1024)),
         uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
         startedAt: startedClock,
         pairingCode,
+        pluginCount: getPluginCount(),
+        menuStyle: Number(global.db?.settings?.menuStyle || 1),
+        audioMenu: Boolean(global.audiomenu),
+        telegramEnabled: Boolean(global.telegram?.enabled),
+        mongoConnected: Boolean(global.mongoUri && String(global.mongoUri).trim().length > 0),
         ffmpegReady: fs.existsSync(FFMPEG_BIN),
         logCount: logs.length
       });
@@ -257,7 +392,7 @@ const server = http.createServer(async (req, res) => {
         cmd = String(JSON.parse(bodyText).text || '').trim();
       } catch (_) {}
       if (!cmd) return sendJson(res, 400, { ok: false, error: 'Perintah kosong' });
-      pushLog(`> ${cmd}`, false);
+      appendLogLine(`\x1B[38;2;251;113;133m>\x1B[0m ${cmd}`, false);
       const isPhoneDigits = /^\+?\d{8,16}$/.test(cmd.replace(/[\s-]/g, ''));
       if (awaitingMethodPrompt && isPhoneDigits) {
         awaitingMethodPrompt = false;
@@ -267,6 +402,50 @@ const server = http.createServer(async (req, res) => {
         }, 280);
       } else {
         virtualStdin.write(`${cmd}\n`);
+      }
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === 'POST' && urlObj.pathname === '/reload-plugins') {
+      const bodyText = await readBody(req);
+      let filePath = '';
+      try {
+        filePath = String(JSON.parse(bodyText).filePath || '').trim();
+      } catch (_) {}
+      try {
+        if (filePath && fs.existsSync(filePath)) {
+          try {
+            const resolved = require.resolve(filePath);
+            delete require.cache[resolved];
+          } catch (_) {}
+        }
+        const pluginsMod = require(path.join(BOT_DIR, 'src', 'core', 'plugins'));
+        if (pluginsMod && typeof pluginsMod.reloadPlugins === 'function') {
+          await pluginsMod.reloadPlugins();
+        } else if (pluginsMod && typeof pluginsMod.loadPlugins === 'function') {
+          await pluginsMod.loadPlugins();
+        }
+        pushSystemLog(`[Plugins] Reload selesai (${getPluginCount()} plugin aktif).`, false);
+        return sendJson(res, 200, { ok: true, pluginCount: getPluginCount() });
+      } catch (err) {
+        pushSystemLog(`[Plugins] Gagal reload: ${err && err.message ? err.message : String(err)}`, true);
+        return sendJson(res, 500, { ok: false, error: err && err.message ? err.message : 'Reload gagal' });
+      }
+    }
+    if (req.method === 'POST' && urlObj.pathname === '/quick-setting') {
+      const bodyText = await readBody(req);
+      let payload = {};
+      try {
+        payload = JSON.parse(bodyText);
+      } catch (_) {}
+      if (typeof payload.menuStyle === 'number' && payload.menuStyle >= 1 && payload.menuStyle <= 9) {
+        if (global.db && global.db.settings) {
+          global.db.settings.menuStyle = payload.menuStyle;
+        }
+        pushSystemLog(`[Setting] Style menu diubah ke Style ${payload.menuStyle}.`, false);
+      }
+      if (typeof payload.audioMenu === 'boolean') {
+        global.audiomenu = payload.audioMenu;
+        pushSystemLog(`[Setting] Audio menu ${payload.audioMenu ? 'aktif' : 'nonaktif'}.`, false);
       }
       return sendJson(res, 200, { ok: true });
     }
@@ -282,27 +461,27 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(CONTROL_PORT, '127.0.0.1', () => {
-  pushLog(`Runtime Node.js ${process.version} ARM64 aktif.`, false);
+  pushSystemLog(`Runtime Node.js ${process.version} ARM64 aktif.`, false);
   if (fs.existsSync(FFMPEG_BIN)) {
-    pushLog('Binary FFmpeg ARM64 lokal siap.', false);
+    pushSystemLog('Binary FFmpeg ARM64 lokal siap.', false);
   }
   try {
     process.chdir(BOT_DIR);
     const entry = path.join(BOT_DIR, 'index.js');
     if (!fs.existsSync(entry)) {
       bootError = 'File index.js belum ditemukan.';
-      pushLog('File index.js belum ditemukan. Jalankan Persiapan untuk mengunduh SC.', true);
+      pushSystemLog('File index.js belum ditemukan. Jalankan Persiapan untuk mengunduh SC.', true);
       return;
     }
-    patchNode18Compat();
+    patchMenuRendererFix();
     if (!process.argv.includes('--pairing-code')) {
       process.argv.push('--pairing-code');
     }
-    pushLog('Memuat HuTao-MD dari penyimpanan lokal...', false);
+    pushSystemLog('Memuat HuTao-MD dari penyimpanan lokal...', false);
     require(entry);
   } catch (err) {
     bootError = err && err.message ? err.message : String(err);
-    pushLog(`Gagal memuat bot: ${err && err.stack ? err.stack : String(err)}`, true);
+    appendLogLine(`\x1B[38;2;251;113;133mGagal memuat bot: ${err && err.stack ? err.stack : String(err)}\x1B[0m`, true);
   }
 });
 
@@ -310,9 +489,9 @@ process.on('uncaughtException', (err) => {
   if (!onlineState && !bootError) {
     bootError = err && err.message ? err.message : String(err);
   }
-  pushLog(`UncaughtException: ${err && err.message ? err.message : String(err)}`, true);
+  appendLogLine(`\x1B[38;2;251;113;133mUncaughtException: ${err && err.message ? err.message : String(err)}\x1B[0m`, true);
 });
 
 process.on('unhandledRejection', (reason) => {
-  pushLog(`UnhandledRejection: ${reason && reason.message ? reason.message : String(reason)}`, true);
+  appendLogLine(`\x1B[38;2;251;113;133mUnhandledRejection: ${reason && reason.message ? reason.message : String(reason)}\x1B[0m`, true);
 });
