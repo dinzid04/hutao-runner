@@ -278,42 +278,31 @@ class SettingsRepository(private val context: Context) {
         return src.replace(block, updated)
     }
 
+    private fun replaceFirstMatch(re: Regex, input: String, transform: (MatchResult) -> String): String {
+        val m = re.find(input) ?: return input
+        return input.replaceRange(m.range, transform(m))
+    }
+
     private fun replacePropStr(block: String, key: String, value: String): String {
         val re = Regex("""(\b${Regex.escape(key)}\s*:\s*)(['"])[^'"]*\2""")
-        return if (re.containsMatchIn(block)) {
-            re.replaceFirst(block) { m -> "${m.groupValues[1]}'${escSingle(value)}'" }
-        } else {
-            block
-        }
+        return replaceFirstMatch(re, block) { m -> "${m.groupValues[1]}'${escSingle(value)}'" }
     }
 
     private fun replacePropBacktick(block: String, key: String, value: String): String {
         if (value.isBlank()) return block
         val re = Regex("""(\b${Regex.escape(key)}\s*:\s*)`[^`]*`""")
-        return if (re.containsMatchIn(block)) {
-            re.replaceFirst(block) { m -> "${m.groupValues[1]}`${escBacktick(value)}`" }
-        } else {
-            block
-        }
+        return replaceFirstMatch(re, block) { m -> "${m.groupValues[1]}`${escBacktick(value)}`" }
     }
 
     private fun replacePropNum(block: String, key: String, value: String): String {
         val digits = value.filter { it.isDigit() }.ifBlank { "0" }
         val re = Regex("""(\b${Regex.escape(key)}\s*:\s*)[0-9]+""")
-        return if (re.containsMatchIn(block)) {
-            re.replaceFirst(block) { m -> "${m.groupValues[1]}$digits" }
-        } else {
-            block
-        }
+        return replaceFirstMatch(re, block) { m -> "${m.groupValues[1]}$digits" }
     }
 
     private fun replacePropBool(block: String, key: String, value: Boolean): String {
         val re = Regex("""(\b${Regex.escape(key)}\s*:\s*)(true|false)""")
-        return if (re.containsMatchIn(block)) {
-            re.replaceFirst(block) { m -> "${m.groupValues[1]}$value" }
-        } else {
-            block
-        }
+        return replaceFirstMatch(re, block) { m -> "${m.groupValues[1]}$value" }
     }
 
     private fun replacePteroServer(pteroBlock: String, srvKey: String, cfg: PteroServerConfig): String {
@@ -415,9 +404,7 @@ class SettingsRepository(private val context: Context) {
                 .filter { it.isNotEmpty() }
                 .joinToString(", ")
             val arrRe = Regex("""(\bownerIds\s*:\s*)\[[^\]]*\]""")
-            if (arrRe.containsMatchIn(x)) {
-                x = arrRe.replaceFirst(x) { m -> "${m.groupValues[1]}[$ids]" }
-            }
+            x = replaceFirstMatch(arrRe, x) { m -> "${m.groupValues[1]}[$ids]" }
             x
         }
         src = transformBlock(src, "global.pterodactyl") { b ->
