@@ -1,7 +1,9 @@
 package id.dinzid.hutaorunner.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,10 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +34,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import id.dinzid.hutaorunner.R
 import id.dinzid.hutaorunner.data.RunnerUiState
 import id.dinzid.hutaorunner.ui.components.IosChevron
 import id.dinzid.hutaorunner.ui.components.IosGroupedCard
@@ -52,6 +57,9 @@ import id.dinzid.hutaorunner.ui.components.IosPillSecondaryButton
 import id.dinzid.hutaorunner.ui.components.IosRowDivider
 import id.dinzid.hutaorunner.ui.components.IosSectionHeader
 import id.dinzid.hutaorunner.ui.components.IosToggleSwitch
+import id.dinzid.hutaorunner.ui.components.LiquidGlassActionRow
+import id.dinzid.hutaorunner.ui.components.LiquidGlassDialog
+import id.dinzid.hutaorunner.ui.components.LiquidGlassSurface
 import id.dinzid.hutaorunner.ui.theme.LocalIosColors
 import id.dinzid.hutaorunner.ui.utils.TerminalHighlighter
 
@@ -105,20 +113,28 @@ fun BotScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp)
-            .padding(top = 10.dp, bottom = 104.dp)
+            .padding(top = 10.dp, bottom = 108.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "HuTao Runner",
-                fontSize = 29.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.6).sp,
-                color = c.textPrimary
-            )
+            Column {
+                Text(
+                    text = "HuTao Runner",
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.6).sp,
+                    color = c.textPrimary
+                )
+                Text(
+                    text = if (state.isPanelMode) "Mode Panel Pterodactyl" else "Runtime Lokal ARM64",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textSecondary
+                )
+            }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val hasBootErr = state.bootError.isNotBlank()
@@ -140,7 +156,7 @@ fun BotScreen(
                 }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(pillBg)
                         .padding(horizontal = 11.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -155,28 +171,25 @@ fun BotScreen(
                     Text(
                         text = pillLabel,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         color = pillFg
                     )
                 }
 
-                Surface(
+                LiquidGlassSurface(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .clickable { onOpenSetup() },
                     shape = CircleShape,
-                    color = c.surface,
-                    border = BorderStroke(0.8.dp, c.hairline)
+                    elevation = 4.dp
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "↓",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = c.accent
-                        )
-                    }
+                    Text(
+                        text = "↓",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = c.accent
+                    )
                 }
             }
         }
@@ -188,7 +201,7 @@ fun BotScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenTerminal() },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = c.errorBg,
                 border = BorderStroke(0.9.dp, c.errorBorder)
             ) {
@@ -223,7 +236,7 @@ fun BotScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenSetup() },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = c.accentSoft,
                 border = BorderStroke(0.9.dp, c.errorBorder)
             ) {
@@ -241,7 +254,7 @@ fun BotScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Unduh source code dan bundel modul ARM64 siap pakai.",
+                            text = "Hubungkan Panel Pterodactyl atau unduh runtime lokal ARM64.",
                             fontSize = 12.5.sp,
                             color = c.textPrimary
                         )
@@ -253,39 +266,100 @@ fun BotScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        IosGroupedCard(cornerRadius = 22) {
-            Column(modifier = Modifier.padding(16.dp)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(14.dp, RoundedCornerShape(26.dp), ambientColor = Color(0x448B1418), spotColor = Color(0x448B1418))
+                .clip(RoundedCornerShape(26.dp))
+                .background(Color(0xFF160B0E))
+                .border(
+                    width = 1.15.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.55f),
+                            Color(0xFFFF8DA8).copy(alpha = 0.55f),
+                            Color(0xFF7DD3FC).copy(alpha = 0.45f),
+                            Color(0xFFFDE68A).copy(alpha = 0.50f)
+                        )
+                    ),
+                    shape = RoundedCornerShape(26.dp)
+                )
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.hutao_banner_art),
+                contentDescription = "HuTao Banner",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(238.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(238.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xEB14080B),
+                                Color(0xC91A0A0E),
+                                Color(0x6614080B)
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(238.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0xE614080B)
+                            ),
+                            startY = 260f
+                        )
+                    )
+            )
+
+            Image(
+                painter = painterResource(id = R.drawable.hutao_mascot_full),
+                contentDescription = "HuTao Full Body Mascot",
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomEnd,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .height(234.dp)
+                    .width(154.dp)
+                    .padding(top = 6.dp, end = 4.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth(0.66f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val initials = state.botConfig.botName
-                        .split(" ", "-")
-                        .filter { it.isNotBlank() }
-                        .take(2)
-                        .joinToString("") { it.first().uppercase() }
-                        .ifBlank { "HT" }
-                    Box(
+                    Image(
+                        painter = painterResource(id = R.drawable.hutao_bot_thumb),
+                        contentDescription = "Bot Thumbnail",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(48.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Brush.verticalGradient(listOf(Color(0xFFD92D34), Color(0xFFB51F25)))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = initials,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
+                            .border(1.2.dp, Color.White.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                    )
+                    Spacer(modifier = Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = state.botConfig.botName.ifBlank { "HuTao - MD" },
-                            fontSize = 18.sp,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
-                            color = c.textPrimary,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -302,97 +376,178 @@ fun BotScreen(
                         }
                         Text(
                             text = subtitle,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = c.textSecondary,
-                            maxLines = 1
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFFD8DC),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = c.secondaryBtnBg,
-                        border = BorderStroke(0.7.dp, c.hairline)
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(0.62f),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         Text(
                             text = state.version,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                             fontFamily = FontFamily.Monospace,
-                            color = c.textPrimary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            color = Color.White
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.7.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = state.botConfig.ownerName.ifBlank { "DinzID" },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFDE68A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = c.secondaryBtnBg,
-                    border = BorderStroke(0.7.dp, c.divider)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.64f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
+                        .padding(vertical = 9.dp, horizontal = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 11.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TelemetryCell(
-                            label = "MEMORI",
-                            value = state.rssMb?.let { "$it MB" } ?: "-- MB",
-                            valueColor = c.textPrimary,
+                        HeroTelemetryCell(
+                            label = "RAM",
+                            value = state.rssMb?.let { "${it}M" } ?: "--",
+                            valueColor = Color.White,
                             modifier = Modifier.weight(1f)
                         )
-                        Box(modifier = Modifier.width(1.dp).height(30.dp).background(c.divider))
-                        TelemetryCell(
+                        Box(modifier = Modifier.width(1.dp).height(26.dp).background(Color.White.copy(alpha = 0.2f)))
+                        HeroTelemetryCell(
                             label = "UPTIME",
                             value = if (state.running) formatUptime(state.uptimeSec) else "--",
-                            valueColor = c.textPrimary,
+                            valueColor = Color.White,
                             modifier = Modifier.weight(1f)
                         )
-                        Box(modifier = Modifier.width(1.dp).height(30.dp).background(c.divider))
-                        TelemetryCell(
+                        Box(modifier = Modifier.width(1.dp).height(26.dp).background(Color.White.copy(alpha = 0.2f)))
+                        HeroTelemetryCell(
                             label = if (state.isPanelMode) "CPU" else "PLUGIN",
                             value = if (state.isPanelMode) {
-                                String.format(java.util.Locale.US, "%.1f%%", state.panelCpuPercent)
+                                String.format(java.util.Locale.US, "%.0f%%", state.panelCpuPercent)
                             } else if (state.pluginCount > 0) {
-                                "${state.pluginCount} aktif"
+                                "${state.pluginCount}"
                             } else {
                                 "--"
                             },
-                            valueColor = if (state.isPanelMode || state.pluginCount > 0) c.statusGreen else c.textSecondary,
+                            valueColor = Color(0xFF6EE7B7),
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                IosPillPrimaryButton(
-                    text = if (state.running) "Hentikan Bot" else "Mulai Bot",
-                    onClick = { if (state.running) onStop() else onStart() },
-                    leadingDot = state.running,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(9.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (c.isDark) Color(0xFF1C1C1E) else Color(0xFFFDFDFE))
+                        .padding(12.dp)
                 ) {
-                    IosPillSecondaryButton(
-                        text = "↻ Mulai Ulang",
-                        onClick = onRestart,
-                        modifier = Modifier.weight(1f)
+                    IosPillPrimaryButton(
+                        text = if (state.running) "Hentikan Bot" else "Mulai Bot",
+                        onClick = { if (state.running) onStop() else onStart() },
+                        leadingDot = state.running,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    IosPillSecondaryButton(
-                        text = if (state.isPanelMode) "↓ Update SC" else "↓ Sync GitHub",
-                        onClick = onUpdateSc,
-                        modifier = Modifier.weight(1f)
+
+                    Spacer(modifier = Modifier.height(9.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IosPillSecondaryButton(
+                            text = "Mulai Ulang",
+                            onClick = onRestart,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IosPillSecondaryButton(
+                            text = if (state.isPanelMode) "Update SC" else "Sync GitHub",
+                            onClick = onUpdateSc,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        IosSectionHeader("Thumbnail Menu Script")
+
+        IosGroupedCard(cornerRadius = 20) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenSettings() }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.hutao_bot_thumb),
+                    contentDescription = "Thumbnail Menu",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .width(96.dp)
+                        .height(56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.8.dp, c.hairline, RoundedCornerShape(12.dp))
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.botConfig.botName.ifBlank { "HuTao - MD" },
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Foto menu & identitas bot aktif dari settings.js",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = c.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(modifier = Modifier.width(6.dp))
+                IosChevron()
             }
         }
 
@@ -473,19 +628,21 @@ fun BotScreen(
                         )
                     }
                     val hasCode = state.pairingCode.isNotBlank()
-                    Surface(
+                    LiquidGlassSurface(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { if (hasCode) onCopyPairing() else onRequestPairing() },
-                        shape = RoundedCornerShape(14.dp),
-                        color = c.accentSoft
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = 3.dp,
+                        warmAccent = true,
+                        fillColors = if (c.isDark) listOf(Color(0xCC4A1F22), Color(0xB3341416)) else listOf(Color(0xF0FFF1F2), Color(0xE0FDE2E4))
                     ) {
                         Text(
                             text = if (hasCode) "Salin" else "Minta",
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             color = c.accent,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
@@ -550,14 +707,14 @@ fun BotScreen(
             Text(
                 text = "AKTIVITAS TERBARU",
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.5.sp,
                 color = c.textSecondary
             )
             Text(
                 text = "Buka Terminal ›",
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = c.accent,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -569,9 +726,9 @@ fun BotScreen(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .clickable { onOpenTerminal() },
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             color = TerminalHighlighter.DefaultTermBg,
             border = BorderStroke(1.dp, TerminalHighlighter.TermBorder)
         ) {
@@ -584,7 +741,7 @@ fun BotScreen(
                 val preview = state.logs.takeLast(4)
                 if (preview.isEmpty()) {
                     Text(
-                        text = if (state.running) "Menunggu output dari Node.js 24..." else "Bot berhenti. Tekan Mulai Bot untuk melihat output ANSI.",
+                        text = if (state.running) "Menunggu output dari server bot..." else "Bot berhenti. Tekan Mulai Bot untuk melihat output ANSI.",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.5.sp,
                         color = TerminalHighlighter.TermMuted
@@ -608,68 +765,60 @@ fun BotScreen(
     }
 
     if (showMenuStylePicker) {
-        AlertDialog(
-            onDismissRequest = { showMenuStylePicker = false },
-            title = { Text("Pilih Style Menu", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    MENU_STYLE_LABELS.forEach { (id, label) ->
-                        val selected = id == state.menuStyle
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onSelectMenuStyle(id)
-                                    showMenuStylePicker = false
-                                },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) c.accentSoft else c.secondaryBtnBg,
-                            border = BorderStroke(0.8.dp, if (selected) c.accent else c.hairline)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 14.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) c.accent else c.textPrimary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
-                            )
+        LiquidGlassDialog(
+            title = "Pilih Style Menu",
+            subtitle = "Berlaku untuk tampilan .menu WhatsApp",
+            onDismiss = { showMenuStylePicker = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MENU_STYLE_LABELS.forEach { (id, label) ->
+                    val selected = id == state.menuStyle
+                    LiquidGlassActionRow(
+                        label = label,
+                        detail = if (selected) "Aktif sekarang" else null,
+                        accent = selected,
+                        onClick = {
+                            onSelectMenuStyle(id)
+                            showMenuStylePicker = false
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMenuStylePicker = false }) {
-                    Text("Tutup", color = c.accent, fontWeight = FontWeight.SemiBold)
+                    )
                 }
             }
-        )
+            Spacer(modifier = Modifier.height(14.dp))
+            IosPillSecondaryButton(
+                text = "Tutup",
+                onClick = { showMenuStylePicker = false },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
 @Composable
-private fun TelemetryCell(
+private fun HeroTelemetryCell(
     label: String,
     value: String,
     valueColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val c = LocalIosColors.current
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = label,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.4.sp,
-            color = c.textSecondary
+            color = Color(0xFFD4C4C7)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = value,
-            fontSize = 14.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
             color = valueColor,
@@ -689,7 +838,7 @@ private fun QuickSwitchTile(
     val c = LocalIosColors.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = c.surface,
         border = BorderStroke(0.8.dp, c.hairline)
     ) {
@@ -704,7 +853,7 @@ private fun QuickSwitchTile(
                 Text(
                     text = title,
                     fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     color = c.textPrimary,
                     maxLines = 1
                 )
@@ -712,6 +861,7 @@ private fun QuickSwitchTile(
                 Text(
                     text = subtitle,
                     fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
                     color = c.textSecondary,
                     maxLines = 1
                 )
@@ -737,9 +887,9 @@ private fun QuickActionTile(
     val c = LocalIosColors.current
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable { onClick() },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = c.surface,
         border = BorderStroke(0.8.dp, c.hairline)
     ) {
@@ -751,7 +901,7 @@ private fun QuickActionTile(
             Text(
                 text = title,
                 fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = c.textPrimary,
                 maxLines = 1
             )

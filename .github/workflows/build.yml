@@ -87,10 +87,29 @@ jobs:
       - name: Checkout HuTao Runner
         uses: actions/checkout@v4
 
-      - name: Install patchelf & binutils
+      - name: Install patchelf, binutils & librsvg2-bin
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq patchelf binutils dpkg
+          sudo apt-get install -y -qq patchelf binutils dpkg librsvg2-bin
+
+      - name: Rasterize official Devicon SVGs to Android PNG drawables
+        run: |
+          mkdir -p app/src/main/res/drawable-xxhdpi
+          for svg in scripts/devicons/*.svg; do
+            base="$(basename "$svg" .svg)"
+            rsvg-convert -w 128 -h 128 -a "$svg" -o "app/src/main/res/drawable-xxhdpi/${base}.png"
+          done
+          ls -lh app/src/main/res/drawable-xxhdpi/
+
+      - name: Fetch Apple SF Pro Display fonts
+        run: |
+          mkdir -p app/src/main/res/font
+          BASE="https://cdn.jsdelivr.net/gh/sahibjotsaggu/San-Francisco-Pro-Fonts@master"
+          curl -fsSL "$BASE/SF-Pro-Display-Regular.otf" -o app/src/main/res/font/sf_pro_regular.otf
+          curl -fsSL "$BASE/SF-Pro-Display-Medium.otf" -o app/src/main/res/font/sf_pro_medium.otf
+          curl -fsSL "$BASE/SF-Pro-Display-Semibold.otf" -o app/src/main/res/font/sf_pro_semibold.otf
+          curl -fsSL "$BASE/SF-Pro-Display-Bold.otf" -o app/src/main/res/font/sf_pro_bold.otf
+          ls -lh app/src/main/res/font/
 
       - name: Setup JDK 17
         uses: actions/setup-java@v4
@@ -127,17 +146,17 @@ jobs:
         with:
           go-version: '1.25'
 
-      - name: Cross-compile MeowCaller Bridge ARM64 static binary
+      - name: Cross-compile MeowCaller Bridge v2.4.0 (ARM64 + AMD64)
         run: |
-          git clone --depth 1 https://github.com/dinzid04/HuTao-MD.git /tmp/hutao-caller-src
-          if [ -d /tmp/hutao-caller-src/call-engine ]; then
-            cd /tmp/hutao-caller-src/call-engine
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go get go.mau.fi/whatsmeow@latest github.com/purpshell/meowcaller@latest
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go mod tidy
-            CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so" .
-            chmod +x "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so"
-          fi
-          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+          cd "$GITHUB_WORKSPACE/call-engine"
+          CGO_ENABLED=0 go get github.com/polymorfa/hypermeow@latest github.com/purpshell/meowcaller@latest
+          CGO_ENABLED=0 go mod tidy
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so" .
+          chmod +x "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so"
+          cp "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libmeowcaller.so" "$GITHUB_WORKSPACE/meowcaller-bridge-linux-arm64"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/meowcaller-bridge-linux-amd64" .
+          chmod +x "$GITHUB_WORKSPACE/meowcaller-bridge-linux-amd64"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/" "$GITHUB_WORKSPACE/meowcaller-bridge-linux-"*
 
       - name: Generate release keystore & build APK
         env:
@@ -157,11 +176,14 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk HuTao-Runner.apk
           ls -lh HuTao-Runner.apk
 
-      - name: Upload APK artifact
+      - name: Upload APK and MeowCaller binaries
         uses: actions/upload-artifact@v4
         with:
           name: HuTao-Runner-APK
-          path: HuTao-Runner.apk
+          path: |
+            HuTao-Runner.apk
+            meowcaller-bridge-linux-amd64
+            meowcaller-bridge-linux-arm64
 
   publish-release:
     needs: [ build-deps-bundle, build-android-apk ]
@@ -184,10 +206,10 @@ jobs:
           TAG="v1.0.0"
           REPO="${{ github.repository }}"
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" HuTao-Runner.apk hutao-deps-android-arm64.tar.gz --repo "$REPO" --clobber
+            gh release upload "$TAG" HuTao-Runner.apk hutao-deps-android-arm64.tar.gz meowcaller-bridge-linux-amd64 meowcaller-bridge-linux-arm64 --repo "$REPO" --clobber
           else
-            gh release create "$TAG" HuTao-Runner.apk hutao-deps-android-arm64.tar.gz \
+            gh release create "$TAG" HuTao-Runner.apk hutao-deps-android-arm64.tar.gz meowcaller-bridge-linux-amd64 meowcaller-bridge-linux-arm64 \
               --repo "$REPO" \
-              --title "HuTao Runner v1.1.0 (Node.js 24 LTS)" \
-              --notes "APK Android lokal ARM64 dengan runtime Node.js 24 LTS & FFmpeg tertanam untuk menjalankan HuTao-MD tanpa Termux dan tanpa panel."
+              --title "HuTao Runner v2.2.0 (Liquid Glass + MeowCaller v2.4)" \
+              --notes "APK Android lokal ARM64 + Mode Panel Pterodactyl dengan iOS 26 Liquid Glass UI, SF Pro font, Devicon resmi, ZIP Inspector, dan MeowCaller v2.4."
           fi

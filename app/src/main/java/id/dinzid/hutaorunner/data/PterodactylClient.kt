@@ -1,6 +1,7 @@
 package id.dinzid.hutaorunner.data
 
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -9,6 +10,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -43,9 +46,9 @@ data class PanelResources(
 
 class PterodactylClient {
     private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(45, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
@@ -61,7 +64,7 @@ class PterodactylClient {
             .url(url)
             .header("Authorization", "Bearer ${cfg.apiKey.trim()}")
             .header("Accept", "application/json")
-            .header("User-Agent", "HuTaoRunner/2.1")
+            .header("User-Agent", "HuTaoRunner/2.2")
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -185,6 +188,50 @@ class PterodactylClient {
         }
     }
 
+    fun uploadBinaryFile(cfg: PanelConfig, parentRelative: String, fileName: String, bytes: ByteArray): Result<Unit> = runCatching {
+        val urlReq = authRequest(cfg, "${baseServerUrl(cfg)}/files/upload").get().build()
+        val signedUrl = http.newCall(urlReq).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Upload URL gagal (HTTP ${res.code})")
+            JSONObject(body).getJSONObject("attributes").getString("url")
+        }
+        val dir = if (parentRelative.trim('/').isEmpty()) "/" else "/${parentRelative.trim('/')}"
+        val finalUrl = if (signedUrl.contains("?")) "$signedUrl&directory=${enc(dir)}" else "$signedUrl?directory=${enc(dir)}"
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("files", fileName, bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        val upReq = Request.Builder()
+            .url(finalUrl)
+            .header("User-Agent", "HuTaoRunner/2.2")
+            .post(multipart)
+            .build()
+        http.newCall(upReq).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Unggah ke panel gagal (HTTP ${res.code})")
+        }
+    }
+
+    fun downloadFileToTemp(cfg: PanelConfig, relativePath: String, outFile: File, maxBytes: Long = 30L * 1024L * 1024L): Result<File> = runCatching {
+        val target = "/${relativePath.trim('/')}"
+        val urlReq = authRequest(cfg, "${baseServerUrl(cfg)}/files/download?file=${enc(target)}").get().build()
+        val dlUrl = http.newCall(urlReq).execute().use { res ->
+            val body = res.body?.string().orEmpty()
+            if (!res.isSuccessful) throw IllegalStateException("Download URL gagal (HTTP ${res.code})")
+            JSONObject(body).getJSONObject("attributes").getString("url")
+        }
+        val dlReq = Request.Builder().url(dlUrl).header("User-Agent", "HuTaoRunner/2.2").get().build()
+        http.newCall(dlReq).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Unduh file gagal (HTTP ${res.code})")
+            val len = res.body?.contentLength() ?: -1L
+            if (len > maxBytes) throw IllegalStateException("Ukuran arsip terlalu besar untuk pratinjau (> 30 MB).")
+            outFile.parentFile?.mkdirs()
+            res.body?.byteStream()?.use { ins ->
+                FileOutputStream(outFile).use { outs -> ins.copyTo(outs) }
+            } ?: throw IllegalStateException("Body unduhan kosong.")
+        }
+        outFile
+    }
+
     fun createFolder(cfg: PanelConfig, parentRelative: String, folderName: String): Result<Unit> = runCatching {
         val root = if (parentRelative.trim('/').isEmpty()) "/" else "/${parentRelative.trim('/')}"
         val json = JSONObject().put("root", root).put("name", folderName.trim()).toString()
@@ -213,6 +260,24 @@ class PterodactylClient {
         }
     }
 
+    fun moveFile(cfg: PanelConfig, sourceRelative: String, destDirRelative: String): Result<Unit> = runCatching {
+        val cleanSrc = sourceRelative.trim('/')
+        val name = cleanSrc.substringAfterLast('/')
+        val cleanDestDir = destDirRelative.trim('/')
+        val destRel = if (cleanDestDir.isEmpty()) name else "$cleanDestDir/$name"
+        if (cleanSrc == destRel) return@runCatching
+        val json = JSONObject()
+            .put("root", "/")
+            .put("files", JSONArray().put(JSONObject().put("from", cleanSrc).put("to", destRel)))
+            .toString()
+        val req = authRequest(cfg, "${baseServerUrl(cfg)}/files/rename")
+            .put(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Gagal memindahkan item (HTTP ${res.code})")
+        }
+    }
+
     fun duplicateFile(cfg: PanelConfig, relativePath: String): Result<Unit> = runCatching {
         val location = "/${relativePath.trim('/')}"
         val json = JSONObject().put("location", location).toString()
@@ -221,6 +286,54 @@ class PterodactylClient {
             .build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IllegalStateException("Gagal menduplikasi file (HTTP ${res.code})")
+        }
+    }
+
+    fun copyFileTo(cfg: PanelConfig, sourceRelative: String, destDirRelative: String, isDirectory: Boolean): Result<Unit> = runCatching {
+        val cleanSrc = sourceRelative.trim('/')
+        val srcParent = cleanSrc.substringBeforeLast('/', "")
+        val destDir = destDirRelative.trim('/')
+        if (srcParent == destDir) {
+            duplicateFile(cfg, cleanSrc).getOrThrow()
+            return@runCatching
+        }
+        if (isDirectory) {
+            throw IllegalStateException("Salin folder lintas direktori di Panel gunakan Kompres ZIP lalu Ekstrak di tujuan.")
+        }
+        val text = readFile(cfg, cleanSrc).getOrThrow()
+        val name = cleanSrc.substringAfterLast('/')
+        val destRel = if (destDir.isEmpty()) name else "$destDir/$name"
+        writeFile(cfg, destRel, text).getOrThrow()
+    }
+
+    fun decompressArchive(cfg: PanelConfig, relativePath: String): Result<Unit> = runCatching {
+        val clean = relativePath.trim('/')
+        val parent = clean.substringBeforeLast('/', "")
+        val name = clean.substringAfterLast('/')
+        val root = if (parent.isEmpty()) "/" else "/$parent"
+        val json = JSONObject().put("root", root).put("file", name).toString()
+        val req = authRequest(cfg, "${baseServerUrl(cfg)}/files/decompress")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Gagal mengekstrak arsip (HTTP ${res.code})")
+        }
+    }
+
+    fun compressItem(cfg: PanelConfig, relativePath: String): Result<Unit> = runCatching {
+        val clean = relativePath.trim('/')
+        val parent = clean.substringBeforeLast('/', "")
+        val name = clean.substringAfterLast('/')
+        val root = if (parent.isEmpty()) "/" else "/$parent"
+        val json = JSONObject()
+            .put("root", root)
+            .put("files", JSONArray().put(name))
+            .toString()
+        val req = authRequest(cfg, "${baseServerUrl(cfg)}/files/compress")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) throw IllegalStateException("Gagal mengompres item (HTTP ${res.code})")
         }
     }
 
@@ -263,7 +376,7 @@ class PterodactylClient {
             val wsReq = Request.Builder()
                 .url(socketUrl)
                 .header("Origin", cfg.normalizedBaseUrl)
-                .header("User-Agent", "HuTaoRunner/2.1")
+                .header("User-Agent", "HuTaoRunner/2.2")
                 .build()
             activeSocket = http.newWebSocket(wsReq, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {

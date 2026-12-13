@@ -2,13 +2,44 @@ package id.dinzid.hutaorunner.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import id.dinzid.hutaorunner.R
 import id.dinzid.hutaorunner.data.ThemePreference
+
+val SfProFontFamily = FontFamily(
+    Font(R.font.sf_pro_regular, FontWeight.Normal),
+    Font(R.font.sf_pro_medium, FontWeight.Medium),
+    Font(R.font.sf_pro_semibold, FontWeight.SemiBold),
+    Font(R.font.sf_pro_bold, FontWeight.Bold),
+    Font(R.font.sf_pro_bold, FontWeight.ExtraBold),
+    Font(R.font.sf_pro_bold, FontWeight.Black)
+)
+
+val SfProTypography = Typography(
+    displayLarge = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp),
+    headlineLarge = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp),
+    headlineMedium = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
+    titleLarge = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp),
+    titleMedium = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+    titleSmall = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+    bodyLarge = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyMedium = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp),
+    bodySmall = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelLarge = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = SfProFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+)
 
 data class IosColors(
     val isDark: Boolean,
@@ -29,7 +60,10 @@ data class IosColors(
     val errorBg: Color,
     val errorBorder: Color,
     val errorBtnBg: Color,
-    val tabBarBg: Color
+    val tabBarBg: Color,
+    val glassFillTop: Color,
+    val glassFillBottom: Color,
+    val glassModalBg: Color
 )
 
 val LightIosColors = IosColors(
@@ -51,7 +85,10 @@ val LightIosColors = IosColors(
     errorBg = Color(0xFFFFF5F5),
     errorBorder = Color(0xFFE5B4B6),
     errorBtnBg = Color(0xFFFDECEC),
-    tabBarBg = Color(0xEBFFFFFF)
+    tabBarBg = Color(0xDEFFFFFF),
+    glassFillTop = Color(0xE8FFFFFF),
+    glassFillBottom = Color(0xCCF0F2F8),
+    glassModalBg = Color(0xF2F9F9FC)
 )
 
 val DarkIosColors = IosColors(
@@ -73,7 +110,10 @@ val DarkIosColors = IosColors(
     errorBg = Color(0xFF2A1617),
     errorBorder = Color(0xFF6E2C30),
     errorBtnBg = Color(0xFF3B1D1F),
-    tabBarBg = Color(0xEB1C1C1E)
+    tabBarBg = Color(0xD91E1E22),
+    glassFillTop = Color(0xCC303036),
+    glassFillBottom = Color(0xBF1A1A1E),
+    glassModalBg = Color(0xEB1E1E22)
 )
 
 val LocalIosColors = staticCompositionLocalOf { LightIosColors }
@@ -110,6 +150,7 @@ fun HuTaoRunnerTheme(
     CompositionLocalProvider(LocalIosColors provides iosColors) {
         MaterialTheme(
             colorScheme = m3Scheme,
+            typography = SfProTypography,
             content = content
         )
     }

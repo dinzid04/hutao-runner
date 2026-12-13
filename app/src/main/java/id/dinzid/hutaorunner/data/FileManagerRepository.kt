@@ -4,9 +4,15 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 data class FileEntry(
     val name: String,
@@ -17,6 +23,20 @@ data class FileEntry(
     val childCount: Int,
     val lastModified: Long,
     val extension: String
+)
+
+data class ZipEntryItem(
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+    val compressedBytes: Long
+)
+
+data class FileClipboard(
+    val sourcePath: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val isMove: Boolean
 )
 
 enum class PluginTemplate(val label: String, val ext: String) {
@@ -136,9 +156,9 @@ class FileManagerRepository(private val context: Context) {
 
     fun duplicateEntry(relativePath: String): Result<File> = runCatching {
         val source = resolveSafe(relativePath)
-        if (!source.exists() || !source.isFile) throw IllegalArgumentException("Hanya file yang bisa diduplikasi.")
-        val base = source.nameWithoutExtension
-        val ext = source.extension
+        if (!source.exists()) throw IllegalArgumentException("Item tidak ditemukan.")
+        val base = if (source.isDirectory) source.name else source.nameWithoutExtension
+        val ext = if (source.isDirectory) "" else source.extension
         val parentRel = relativePath.substringBeforeLast('/', "")
         var idx = 1
         var target: File
@@ -147,8 +167,130 @@ class FileManagerRepository(private val context: Context) {
             target = resolveSafe(joinPath(parentRel, candidate))
             idx++
         } while (target.exists())
-        source.copyTo(target, overwrite = false)
+        if (source.isDirectory) {
+            source.copyRecursively(target, overwrite = false)
+        } else {
+            source.copyTo(target, overwrite = false)
+        }
         target
+    }
+
+    fun copyEntryTo(sourceRelative: String, destDirRelative: String): Result<File> = runCatching {
+        val source = resolveSafe(sourceRelative)
+        if (!source.exists()) throw IllegalArgumentException("Sumber tidak ditemukan.")
+        val destDir = resolveSafe(destDirRelative)
+        if (!destDir.exists()) destDir.mkdirs()
+        var target = resolveSafe(joinPath(destDirRelative, source.name))
+        if (target.canonicalFile == source.canonicalFile || target.exists()) {
+            val base = if (source.isDirectory) source.name else source.nameWithoutExtension
+            val ext = if (source.isDirectory) "" else source.extension
+            var idx = 1
+            do {
+                val cand = if (ext.isNotBlank()) "${base}_copy$idx.$ext" else "${base}_copy$idx"
+                target = resolveSafe(joinPath(destDirRelative, cand))
+                idx++
+            } while (target.exists())
+        }
+        if (source.isDirectory && target.canonicalPath.startsWith(source.canonicalPath + File.separator)) {
+            throw IllegalArgumentException("Tidak bisa menyalin folder ke dalam dirinya sendiri.")
+        }
+        if (source.isDirectory) {
+            source.copyRecursively(target, overwrite = false)
+        } else {
+            source.copyTo(target, overwrite = false)
+        }
+        target
+    }
+
+    fun moveEntryTo(sourceRelative: String, destDirRelative: String): Result<File> = runCatching {
+        val source = resolveSafe(sourceRelative)
+        if (!source.exists()) throw IllegalArgumentException("Sumber tidak ditemukan.")
+        val destDir = resolveSafe(destDirRelative)
+        if (!destDir.exists()) destDir.mkdirs()
+        val target = resolveSafe(joinPath(destDirRelative, source.name))
+        if (target.canonicalFile == source.canonicalFile) return@runCatching target
+        if (source.isDirectory && target.canonicalPath.startsWith(source.canonicalPath + File.separator)) {
+            throw IllegalArgumentException("Tidak bisa memindahkan folder ke dalam dirinya sendiri.")
+        }
+        if (target.exists()) throw IllegalStateException("File atau folder dengan nama sama sudah ada di tujuan.")
+        if (!source.renameTo(target)) {
+            if (source.isDirectory) {
+                source.copyRecursively(target, overwrite = false)
+                source.deleteRecursively()
+            } else {
+                source.copyTo(target, overwrite = false)
+                source.delete()
+            }
+        }
+        target
+    }
+
+    fun listZipEntries(relativePath: String): Result<List<ZipEntryItem>> = runCatching {
+        val file = resolveSafe(relativePath)
+        if (!file.exists() || !file.isFile) throw IllegalArgumentException("File ZIP tidak ditemukan.")
+        listZipEntriesFromFile(file)
+    }
+
+    fun readZipEntryText(relativePath: String, entryName: String): Result<String> = runCatching {
+        val file = resolveSafe(relativePath)
+        readZipEntryTextFromFile(file, entryName)
+    }
+
+    fun extractZip(relativePath: String): Result<File> = runCatching {
+        val zipFile = resolveSafe(relativePath)
+        if (!zipFile.exists() || !zipFile.isFile) throw IllegalArgumentException("File ZIP tidak ditemukan.")
+        val parentDir = zipFile.parentFile ?: rootDir
+        val destCanonical = parentDir.canonicalFile
+        ZipInputStream(FileInputStream(zipFile)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val outFile = File(parentDir, entry.name)
+                val outCanonical = outFile.canonicalFile
+                if (!outCanonical.path.startsWith(destCanonical.path + File.separator) && outCanonical != destCanonical) {
+                    throw SecurityException("Path tidak valid di dalam ZIP: ${entry.name}")
+                }
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        parentDir
+    }
+
+    fun compressToZip(relativePath: String): Result<File> = runCatching {
+        val source = resolveSafe(relativePath)
+        if (!source.exists()) throw IllegalArgumentException("Item tidak ditemukan.")
+        val parentRel = relativePath.substringBeforeLast('/', "")
+        val baseName = if (source.isDirectory) source.name else source.nameWithoutExtension
+        var zipTarget = resolveSafe(joinPath(parentRel, "$baseName.zip"))
+        var idx = 1
+        while (zipTarget.exists()) {
+            zipTarget = resolveSafe(joinPath(parentRel, "${baseName}_$idx.zip"))
+            idx++
+        }
+        ZipOutputStream(FileOutputStream(zipTarget)).use { zos ->
+            fun addRec(file: File, basePath: String) {
+                if (file.isDirectory) {
+                    val dirEntry = if (basePath.endsWith("/")) basePath else "$basePath/"
+                    zos.putNextEntry(ZipEntry(dirEntry))
+                    zos.closeEntry()
+                    file.listFiles()?.forEach { child ->
+                        addRec(child, "$dirEntry${child.name}")
+                    }
+                } else {
+                    zos.putNextEntry(ZipEntry(basePath))
+                    FileInputStream(file).use { fis -> fis.copyTo(zos) }
+                    zos.closeEntry()
+                }
+            }
+            addRec(source, source.name)
+        }
+        zipTarget
     }
 
     fun deleteEntry(relativePath: String): Result<Unit> = runCatching {
@@ -245,6 +387,33 @@ class FileManagerRepository(private val context: Context) {
     }
 
     companion object {
+        fun listZipEntriesFromFile(file: File): List<ZipEntryItem> {
+            val out = mutableListOf<ZipEntryItem>()
+            ZipFile(file).use { zf ->
+                val en = zf.entries()
+                while (en.hasMoreElements()) {
+                    val e = en.nextElement()
+                    out.add(
+                        ZipEntryItem(
+                            name = e.name,
+                            isDirectory = e.isDirectory,
+                            sizeBytes = maxOf(0L, e.size),
+                            compressedBytes = maxOf(0L, e.compressedSize)
+                        )
+                    )
+                }
+            }
+            return out.sortedWith(compareBy<ZipEntryItem> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
+        }
+
+        fun readZipEntryTextFromFile(file: File, entryName: String): String {
+            ZipFile(file).use { zf ->
+                val entry = zf.getEntry(entryName) ?: throw IllegalArgumentException("Entry tidak ditemukan di ZIP.")
+                if (entry.size > 1_000_000L) throw IllegalStateException("File di dalam ZIP terlalu besar untuk pratinjau (> 1 MB).")
+                return zf.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            }
+        }
+
         fun formatSize(bytes: Long): String {
             return when {
                 bytes < 1024L -> "$bytes B"

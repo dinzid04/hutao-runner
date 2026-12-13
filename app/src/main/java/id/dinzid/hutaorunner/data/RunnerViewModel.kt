@@ -51,7 +51,18 @@ data class CodeEditorState(
     val content: String = "",
     val dirty: Boolean = false,
     val saving: Boolean = false,
-    val markdownPreview: Boolean = false
+    val markdownPreview: Boolean = false,
+    val readOnly: Boolean = false
+)
+
+data class ZipInspectorState(
+    val isOpen: Boolean = false,
+    val archivePath: String = "",
+    val archiveName: String = "",
+    val cachedLocalPath: String = "",
+    val entries: List<ZipEntryItem> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null
 )
 
 data class RunnerUiState(
@@ -88,6 +99,9 @@ data class RunnerUiState(
     val currentFilePath: String = "",
     val fileSearch: String = "",
     val fileEntries: List<FileEntry> = emptyList(),
+    val fileBusyMessage: String? = null,
+    val fileClipboard: FileClipboard? = null,
+    val zipInspector: ZipInspectorState = ZipInspectorState(),
     val editor: CodeEditorState = CodeEditorState(),
     val setupProgress: SetupProgress = SetupProgress(),
     val bannerMessage: String? = null
@@ -569,7 +583,15 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun refreshFileList(path: String = _uiState.value.currentFilePath, query: String = _uiState.value.fileSearch) {
+    fun refreshFileList(
+        path: String = _uiState.value.currentFilePath,
+        query: String = _uiState.value.fileSearch,
+        showLoading: Boolean = false
+    ) {
+        val label = if (path.isBlank()) "root" else path.substringAfterLast('/')
+        if (showLoading) {
+            _uiState.update { it.copy(fileBusyMessage = "Memuat folder $label...") }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val list = if (_uiState.value.isPanelMode) {
                 pteroClient.listFiles(_uiState.value.panelConfig, path, query).getOrDefault(emptyList())
@@ -581,7 +603,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         currentFilePath = path,
                         fileSearch = query,
-                        fileEntries = list
+                        fileEntries = list,
+                        fileBusyMessage = if (showLoading) null else it.fileBusyMessage
                     )
                 }
             }
@@ -589,21 +612,28 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateFileSearch(query: String) {
-        refreshFileList(_uiState.value.currentFilePath, query)
+        refreshFileList(_uiState.value.currentFilePath, query, showLoading = false)
     }
 
     fun openDirectory(relativePath: String) {
-        refreshFileList(relativePath, "")
+        refreshFileList(relativePath, "", showLoading = true)
     }
 
     fun navigateUpDirectory() {
         val cur = _uiState.value.currentFilePath.trim('/')
         if (cur.isEmpty()) return
         val parent = cur.substringBeforeLast('/', "")
-        refreshFileList(parent, "")
+        refreshFileList(parent, "", showLoading = true)
     }
 
     fun openFileInEditor(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        val ext = fname.substringAfterLast('.', "TXT").uppercase(Locale.ROOT)
+        if (ext == "ZIP" || ext == "JAR" || ext == "APK") {
+            openZipInspector(relativePath)
+            return
+        }
+        _uiState.update { it.copy(fileBusyMessage = "Membuka $fname...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = if (_uiState.value.isPanelMode) {
                 pteroClient.readFile(_uiState.value.panelConfig, relativePath)
@@ -611,9 +641,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 fileRepo.readFileText(relativePath)
             }
             withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
                 res.onSuccess { text ->
-                    val fname = relativePath.substringAfterLast('/')
-                    val ext = fname.substringAfterLast('.', "TXT").uppercase(Locale.ROOT)
                     val isMd = ext == "MD" || ext == "MARKDOWN"
                     val abs = if (_uiState.value.isPanelMode) {
                         "/${relativePath.trim('/')}"
@@ -631,12 +660,208 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                                 content = text,
                                 dirty = false,
                                 saving = false,
-                                markdownPreview = isMd
+                                markdownPreview = isMd,
+                                readOnly = false
                             )
                         )
                     }
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal membuka file.")
+                }
+            }
+        }
+    }
+
+    fun openZipInspector(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        _uiState.update {
+            it.copy(
+                fileBusyMessage = "Membuka arsip $fname...",
+                zipInspector = ZipInspectorState(
+                    isOpen = true,
+                    archivePath = relativePath,
+                    archiveName = fname,
+                    loading = true
+                )
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                if (_uiState.value.isPanelMode) {
+                    val cacheFile = File(appContext.cacheDir, "zip_preview_${System.currentTimeMillis()}.zip")
+                    pteroClient.downloadFileToTemp(_uiState.value.panelConfig, relativePath, cacheFile).getOrThrow()
+                    val entries = FileManagerRepository.listZipEntriesFromFile(cacheFile)
+                    cacheFile.absolutePath to entries
+                } else {
+                    val entries = fileRepo.listZipEntries(relativePath).getOrThrow()
+                    val localFile = File(BotPaths.botDir(appContext), relativePath)
+                    localFile.absolutePath to entries
+                }
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { (localPath, entries) ->
+                    _uiState.update {
+                        it.copy(
+                            fileBusyMessage = null,
+                            zipInspector = ZipInspectorState(
+                                isOpen = true,
+                                archivePath = relativePath,
+                                archiveName = fname,
+                                cachedLocalPath = localPath,
+                                entries = entries,
+                                loading = false,
+                                error = null
+                            )
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            fileBusyMessage = null,
+                            zipInspector = it.zipInspector.copy(
+                                loading = false,
+                                error = err.message ?: "Gagal membaca isi arsip ZIP."
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openZipEntryPreview(entryName: String) {
+        val zipState = _uiState.value.zipInspector
+        if (zipState.cachedLocalPath.isBlank()) return
+        val fname = entryName.substringAfterLast('/')
+        _uiState.update { it.copy(fileBusyMessage = "Membaca $fname dari ZIP...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                FileManagerRepository.readZipEntryTextFromFile(File(zipState.cachedLocalPath), entryName)
+            }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
+                res.onSuccess { text ->
+                    val ext = fname.substringAfterLast('.', "TXT").uppercase(Locale.ROOT)
+                    _uiState.update {
+                        it.copy(
+                            editor = CodeEditorState(
+                                isOpen = true,
+                                relativePath = "${zipState.archiveName} :: $entryName",
+                                absolutePath = "",
+                                fileName = fname,
+                                extension = ext,
+                                content = text,
+                                dirty = false,
+                                saving = false,
+                                markdownPreview = ext == "MD" || ext == "MARKDOWN",
+                                readOnly = true
+                            )
+                        )
+                    }
+                }.onFailure { err ->
+                    showBanner(err.message ?: "File di dalam ZIP tidak bisa dibuka sebagai teks.")
+                }
+            }
+        }
+    }
+
+    fun closeZipInspector() {
+        val cached = _uiState.value.zipInspector.cachedLocalPath
+        if (cached.startsWith(appContext.cacheDir.absolutePath)) {
+            runCatching { File(cached).delete() }
+        }
+        _uiState.update { it.copy(zipInspector = ZipInspectorState()) }
+    }
+
+    fun extractArchive(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        _uiState.update { it.copy(fileBusyMessage = "Mengekstrak $fname...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.decompressArchive(_uiState.value.panelConfig, relativePath)
+            } else {
+                fileRepo.extractZip(relativePath).map { Unit }
+            }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
+                res.onSuccess {
+                    closeZipInspector()
+                    refreshFileList(showLoading = true)
+                    showBanner("Arsip $fname berhasil diekstrak.")
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Gagal mengekstrak arsip.")
+                }
+            }
+        }
+    }
+
+    fun compressItem(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        _uiState.update { it.copy(fileBusyMessage = "Mengompres $fname ke ZIP...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = if (_uiState.value.isPanelMode) {
+                pteroClient.compressItem(_uiState.value.panelConfig, relativePath)
+            } else {
+                fileRepo.compressToZip(relativePath).map { Unit }
+            }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
+                res.onSuccess {
+                    refreshFileList(showLoading = true)
+                    showBanner("$fname berhasil dikompres menjadi arsip.")
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Gagal mengompres item.")
+                }
+            }
+        }
+    }
+
+    fun setFileClipboard(entry: FileEntry, isMove: Boolean) {
+        _uiState.update {
+            it.copy(
+                fileClipboard = FileClipboard(
+                    sourcePath = entry.relativePath,
+                    name = entry.name,
+                    isDirectory = entry.isDirectory,
+                    isMove = isMove
+                )
+            )
+        }
+        val verb = if (isMove) "Siap dipindahkan" else "Disalin ke clipboard"
+        showBanner("$verb: ${entry.name}. Buka folder tujuan lalu ketuk Tempel.")
+    }
+
+    fun clearFileClipboard() {
+        _uiState.update { it.copy(fileClipboard = null) }
+    }
+
+    fun pasteClipboardHere() {
+        val clip = _uiState.value.fileClipboard ?: return
+        val destDir = _uiState.value.currentFilePath
+        val verb = if (clip.isMove) "Memindahkan" else "Menyalin"
+        _uiState.update { it.copy(fileBusyMessage = "$verb ${clip.name}...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = if (_uiState.value.isPanelMode) {
+                if (clip.isMove) {
+                    pteroClient.moveFile(_uiState.value.panelConfig, clip.sourcePath, destDir)
+                } else {
+                    pteroClient.copyFileTo(_uiState.value.panelConfig, clip.sourcePath, destDir, clip.isDirectory)
+                }
+            } else {
+                if (clip.isMove) {
+                    fileRepo.moveEntryTo(clip.sourcePath, destDir).map { Unit }
+                } else {
+                    fileRepo.copyEntryTo(clip.sourcePath, destDir).map { Unit }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
+                res.onSuccess {
+                    _uiState.update { it.copy(fileClipboard = null) }
+                    refreshFileList(destDir, "", showLoading = true)
+                    showBanner("${clip.name} berhasil ${if (clip.isMove) "dipindahkan" else "disalin"}.")
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Gagal menempel ${clip.name}.")
                 }
             }
         }
@@ -711,6 +936,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createPluginFromTemplate(name: String, category: String, template: PluginTemplate) {
         val curPath = _uiState.value.currentFilePath
+        _uiState.update { it.copy(fileBusyMessage = "Membuat plugin $name...") }
         viewModelScope.launch(Dispatchers.IO) {
             if (_uiState.value.isPanelMode) {
                 val base = name.trim().lowercase(Locale.ROOT).replace(Regex("""\.(js|mjs|cjs|ts|tsx)$"""), "").replace(Regex("""[^a-z0-9_-]"""), "")
@@ -720,6 +946,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 val content = buildQuickPluginContent(base, safeCat, template)
                 val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, content)
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess {
                         refreshFileList(targetDir, "")
                         openFileInEditor(rel)
@@ -729,6 +956,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 val res = fileRepo.createPluginFromTemplate(curPath, name, category, template)
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess { created ->
                         val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
                         val parentRel = rel.substringBeforeLast('/', "")
@@ -753,12 +981,14 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createEmptyFile(name: String) {
         val curPath = _uiState.value.currentFilePath
+        _uiState.update { it.copy(fileBusyMessage = "Membuat file $name...") }
         viewModelScope.launch(Dispatchers.IO) {
             if (_uiState.value.isPanelMode) {
                 val clean = name.trim().replace("/", "")
                 val rel = if (curPath.isBlank()) clean else "${curPath.trim('/')}/$clean"
                 val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, "")
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess {
                         refreshFileList(curPath, "")
                         openFileInEditor(rel)
@@ -768,6 +998,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 val res = fileRepo.createEmptyFile(curPath, name)
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess { created ->
                         val rel = created.canonicalFile.relativeTo(BotPaths.botDir(appContext).canonicalFile).path.replace("\\", "/")
                         refreshFileList(curPath, "")
@@ -783,6 +1014,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createFolder(name: String) {
         val curPath = _uiState.value.currentFilePath
+        _uiState.update { it.copy(fileBusyMessage = "Membuat folder $name...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = if (_uiState.value.isPanelMode) {
                 pteroClient.createFolder(_uiState.value.panelConfig, curPath, name)
@@ -790,8 +1022,9 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 fileRepo.createFolder(curPath, name).map { Unit }
             }
             withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
                 res.onSuccess {
-                    refreshFileList(curPath, "")
+                    refreshFileList(curPath, "", showLoading = true)
                     showBanner("Folder $name dibuat.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal membuat folder.")
@@ -801,6 +1034,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun renameFileEntry(relativePath: String, newName: String) {
+        _uiState.update { it.copy(fileBusyMessage = "Mengubah nama ke $newName...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = if (_uiState.value.isPanelMode) {
                 pteroClient.renameFile(_uiState.value.panelConfig, relativePath, newName)
@@ -808,8 +1042,9 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 fileRepo.renameEntry(relativePath, newName).map { Unit }
             }
             withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
                 res.onSuccess {
-                    refreshFileList()
+                    refreshFileList(showLoading = true)
                     showBanner("Nama diubah menjadi $newName.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal mengubah nama.")
@@ -819,6 +1054,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun duplicateFileEntry(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        _uiState.update { it.copy(fileBusyMessage = "Menduplikasi $fname...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = if (_uiState.value.isPanelMode) {
                 pteroClient.duplicateFile(_uiState.value.panelConfig, relativePath)
@@ -826,9 +1063,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 fileRepo.duplicateEntry(relativePath).map { Unit }
             }
             withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
                 res.onSuccess {
-                    refreshFileList()
-                    showBanner("File berhasil diduplikasi.")
+                    refreshFileList(showLoading = true)
+                    showBanner("$fname berhasil diduplikasi.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal menduplikasi file.")
                 }
@@ -837,6 +1075,8 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun deleteFileEntry(relativePath: String) {
+        val fname = relativePath.substringAfterLast('/')
+        _uiState.update { it.copy(fileBusyMessage = "Menghapus $fname...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = if (_uiState.value.isPanelMode) {
                 pteroClient.deleteFile(_uiState.value.panelConfig, relativePath)
@@ -844,9 +1084,10 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                 fileRepo.deleteEntry(relativePath)
             }
             withContext(Dispatchers.Main) {
+                _uiState.update { it.copy(fileBusyMessage = null) }
                 res.onSuccess {
-                    refreshFileList()
-                    showBanner("Item berhasil dihapus.")
+                    refreshFileList(showLoading = true)
+                    showBanner("$fname berhasil dihapus.")
                 }.onFailure { err ->
                     showBanner(err.message ?: "Gagal menghapus item.")
                 }
@@ -856,6 +1097,7 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importFileFromUri(uri: Uri) {
         val curPath = _uiState.value.currentFilePath
+        _uiState.update { it.copy(fileBusyMessage = "Mengunggah file...") }
         viewModelScope.launch(Dispatchers.IO) {
             if (_uiState.value.isPanelMode) {
                 val fname = runCatching {
@@ -863,27 +1105,34 @@ class RunnerViewModel(application: Application) : AndroidViewModel(application) 
                         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
                     }
-                }.getOrNull() ?: "upload_${System.currentTimeMillis()}.txt"
-                val content = runCatching {
-                    appContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                }.getOrNull() ?: "upload_${System.currentTimeMillis()}.bin"
+                withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = "Mengunggah $fname ke Panel...") }
+                }
+                val bytes = runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 }.getOrNull()
-                if (content == null) {
-                    withContext(Dispatchers.Main) { showBanner("Gagal membaca file yang dipilih.") }
+                if (bytes == null) {
+                    withContext(Dispatchers.Main) {
+                        _uiState.update { it.copy(fileBusyMessage = null) }
+                        showBanner("Gagal membaca file yang dipilih.")
+                    }
                     return@launch
                 }
-                val rel = if (curPath.isBlank()) fname else "${curPath.trim('/')}/$fname"
-                val res = pteroClient.writeFile(_uiState.value.panelConfig, rel, content)
+                val res = pteroClient.uploadBinaryFile(_uiState.value.panelConfig, curPath, fname, bytes)
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess {
-                        refreshFileList(curPath, "")
-                        showBanner("File $fname diunggah ke Panel.")
+                        refreshFileList(curPath, "", showLoading = true)
+                        showBanner("File $fname berhasil diunggah ke Panel.")
                     }.onFailure { err -> showBanner(err.message ?: "Gagal mengunggah ke Panel.") }
                 }
             } else {
                 val res = fileRepo.importFromUri(curPath, uri)
                 withContext(Dispatchers.Main) {
+                    _uiState.update { it.copy(fileBusyMessage = null) }
                     res.onSuccess { dest ->
-                        refreshFileList(curPath, "")
+                        refreshFileList(curPath, "", showLoading = true)
                         showBanner("File ${dest.name} berhasil diunggah.")
                     }.onFailure { err ->
                         showBanner(err.message ?: "Gagal mengunggah file.")
