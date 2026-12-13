@@ -260,22 +260,16 @@ function patchRuntimeFixes() {
         changed = true;
       }
 
-      if (!src.includes('let overflowBody =')) {
-        const bodyAnchor = 'body: proto.Message.InteractiveMessage.Body.create({ text }),';
-        if (src.includes(bodyAnchor)) {
-          src = src.replace(
-            bodyAnchor,
-            `body: proto.Message.InteractiveMessage.Body.create({ text: String(text || '').length > 980 ? String(text || '').slice(0, 920).trim() : String(text || '') }),`
-          );
-          const retAnchor = "if (!relayed) throw new Error('relayInteractive returned empty result');\n    return true;";
-          if (src.includes(retAnchor)) {
-            src = src.replace(
-              retAnchor,
-              `if (!relayed) throw new Error('relayInteractive returned empty result');\n    let overflowBody = String(text || '').length > 980 ? String(text || '').slice(920).trim() : '';\n    if (overflowBody) { await new Promise((r) => setTimeout(r, 250)); await safeSendMessage(Dinz, m.chat, { text: overflowBody }, { quoted: m }); }\n    return true;`
-            );
-          }
-          changed = true;
-        }
+      if (src.includes("let overflowBody = String(text || '').length > 980")) {
+        src = src.replace(
+          "body: proto.Message.InteractiveMessage.Body.create({ text: String(text || '').length > 980 ? String(text || '').slice(0, 920).trim() : String(text || '') }),",
+          "body: proto.Message.InteractiveMessage.Body.create({ text }),"
+        );
+        src = src.replace(
+          "if (!relayed) throw new Error('relayInteractive returned empty result');\n    let overflowBody = String(text || '').length > 980 ? String(text || '').slice(920).trim() : '';\n    if (overflowBody) { await new Promise((r) => setTimeout(r, 250)); await safeSendMessage(Dinz, m.chat, { text: overflowBody }, { quoted: m }); }\n    return true;",
+          "if (!relayed) throw new Error('relayInteractive returned empty result');\n    return true;"
+        );
+        changed = true;
       }
 
       const oldNestedWrap = `            const nestedMsg = generateWAMessageFromContent(
