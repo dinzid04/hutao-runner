@@ -203,7 +203,7 @@ fun FileTypeIcon(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "$_",
+                    text = "\$_",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
